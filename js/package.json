@@ -1,0 +1,46 @@
+{
+  "name": "@kizari/recorder",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kizari recorder for TypeScript: signed, hash-chained flight records of AI agent runs that verify offline",
+  "license": "Apache-2.0",
+  "author": "Mizuki Labs, Inc.",
+  "homepage": "https://kizari.us",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kizari-AI/kizari.git",
+    "directory": "js"
+  },
+  "bugs": {
+    "url": "https://github.com/Kizari-AI/kizari/issues"
+  },
+  "keywords": ["ai-agents", "audit", "tamper-evident", "hash-chain", "ed25519", "flight-recorder"],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "test": "node --test 'test/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

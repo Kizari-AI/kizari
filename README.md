@@ -1,0 +1,52 @@
+# Kizari
+
+Tamper-evident flight records for AI agents, and the open checks a reviewer
+needs to reconstruct a disputed agent action: what was attempted, what was
+authorised, what actually happened and what evidence is missing.
+
+| Path | Package | What |
+| --- | --- | --- |
+| `python/` | [`kizari`](https://pypi.org/project/kizari/) on PyPI | Recorder, event schema, hash chain, Ed25519 signing, offline verifier, evidence bundles, anchors, report verification, trace importers, authority checks and reconciliation findings |
+| `js/` | [`@kizari/recorder`](https://www.npmjs.com/package/@kizari/recorder) on npm | Recorder for TypeScript, byte compatible with the Python recorder |
+
+Everything here runs on your own machine without a Kizari account. Sending
+runs to the hosted Kizari evidence store is in early access for invited
+organisations. Replay, report drafting and the Kizari Workbench are hosted
+services and are not in this repository.
+
+## Quick start
+
+```
+pip install kizari
+kizari keygen agent.key > agent.pub
+```
+
+Then follow "Record a run in five minutes" in [python/README.md](python/README.md).
+For TypeScript agents, see [js/README.md](js/README.md).
+
+## Formats
+
+The formats are versioned and documented next to the code that reads them:
+event schema 0.1 (`python/src/kizari/schema/event-0.1.json`), evidence
+bundles 0.1 and 0.2, anchors `kizari-anchor/0.1`, findings
+`kizari.finding/0.1` with the rules `reconcile/0.1` and `authority/0.1`. A
+newer verifier keeps verifying older formats. Changes are listed in each
+package's `CHANGELOG.md`.
+
+## What a verification does and does not prove
+
+A valid signature and an intact hash chain show that a record was not
+changed after it was signed. They do not show that the record is complete
+or that what it says is true. Imported traces are unsigned third-party
+evidence. See "What verification proves" in the Python README.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as
+described in [SECURITY.md](SECURITY.md), not in public issues.
+
+## Licence
+
+Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026
+Mizuki Labs, Inc. The Kizari name and logo are trademarks of Mizuki Labs,
+Inc. and are not licensed under Apache 2.0.

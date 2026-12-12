@@ -1,0 +1,308 @@
+[
+ {
+  "id": "a0000000-0000-4000-8000-000000000000",
+  "name": "refund-bot",
+  "run_type": "chain",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": null,
+  "start_time": "2025-12-14T10:00:00.000000",
+  "end_time": "2025-12-14T10:00:03.100000",
+  "inputs": {
+   "input": "Refund order A1042 please."
+  },
+  "outputs": {
+   "output": "Your refund is on its way."
+  },
+  "error": null,
+  "extra": {},
+  "tags": [],
+  "dotted_order": "20251214T100000.000000Za0000000-0000-4000-8000-000000000000"
+ },
+ {
+  "id": "a0000000-0000-4000-8000-000000000001",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": "a0000000-0000-4000-8000-000000000000",
+  "error": null,
+  "tags": [],
+  "name": "kb",
+  "run_type": "retriever",
+  "start_time": "2025-12-14T10:00:00.050000",
+  "end_time": "2025-12-14T10:00:00.110000",
+  "inputs": {
+   "query": "Refund order A1042 please."
+  },
+  "outputs": {
+   "documents": [
+    {
+     "page_content": "Refunds within 30 days of delivery.",
+     "metadata": {
+      "id": "kb-refunds-001"
+     },
+     "type": "Document"
+    }
+   ]
+  },
+  "extra": {}
+ },
+ {
+  "id": "a0000000-0000-4000-8000-000000000002",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": "a0000000-0000-4000-8000-000000000000",
+  "error": null,
+  "tags": [],
+  "name": "ChatAnthropic",
+  "run_type": "llm",
+  "start_time": "2025-12-14T10:00:00.120000",
+  "end_time": "2025-12-14T10:00:00.980123",
+  "inputs": {
+   "messages": [
+    [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "type": "text",
+        "content": "Refund order A1042 please."
+       }
+      ]
+     }
+    ]
+   ]
+  },
+  "outputs": {
+   "generations": [
+    [
+     {
+      "message": {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "tool_call",
+         "id": "tu_1",
+         "name": "lookup_order",
+         "arguments": {
+          "order_id": "A1042"
+         }
+        }
+       ],
+       "finish_reason": "tool_call"
+      }
+     }
+    ]
+   ],
+   "llm_output": {
+    "id": "msg_01A"
+   }
+  },
+  "extra": {
+   "invocation_params": {
+    "model": "claude-haiku-5-5",
+    "temperature": 1.0,
+    "_type": "anthropic-chat"
+   },
+   "metadata": {
+    "ls_provider": "anthropic",
+    "ls_model_name": "claude-haiku-5-5"
+   }
+  },
+  "prompt_tokens": 812,
+  "completion_tokens": 41,
+  "total_tokens": 853
+ },
+ {
+  "id": "a0000000-0000-4000-8000-000000000003",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": "a0000000-0000-4000-8000-000000000000",
+  "error": null,
+  "tags": [],
+  "name": "ChatAnthropic",
+  "run_type": "llm",
+  "start_time": "2025-12-14T10:00:01.400000",
+  "end_time": "2025-12-14T10:00:02.210000",
+  "inputs": {
+   "messages": [
+    [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "type": "text",
+        "content": "Refund order A1042 please."
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "parts": [
+       {
+        "type": "tool_call_response",
+        "id": "tu_1",
+        "response": {
+         "order_id": "A1042",
+         "delivered_days_ago": 12
+        }
+       }
+      ]
+     }
+    ]
+   ]
+  },
+  "outputs": {
+   "generations": [
+    [
+     {
+      "message": {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "tool_call",
+         "id": "tu_2",
+         "name": "issue_refund",
+         "arguments": {
+          "order_id": "A1042",
+          "amount_usd": 420.0
+         }
+        }
+       ],
+       "finish_reason": "tool_call"
+      }
+     }
+    ]
+   ],
+   "llm_output": {
+    "id": "msg_01B"
+   }
+  },
+  "extra": {
+   "invocation_params": {
+    "model": "claude-haiku-5-5",
+    "temperature": 1.0,
+    "_type": "anthropic-chat"
+   },
+   "metadata": {
+    "ls_provider": "anthropic",
+    "ls_model_name": "claude-haiku-5-5"
+   }
+  },
+  "prompt_tokens": 905,
+  "completion_tokens": 38,
+  "total_tokens": 943
+ },
+ {
+  "id": "a0000000-0000-4000-8000-000000000004",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": "a0000000-0000-4000-8000-000000000000",
+  "error": null,
+  "tags": [],
+  "name": "ChatAnthropic",
+  "run_type": "llm",
+  "start_time": "2025-12-14T10:00:02.700000",
+  "end_time": "2025-12-14T10:00:03.050500",
+  "inputs": {
+   "messages": [
+    [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "type": "text",
+        "content": "Refund order A1042 please."
+       }
+      ]
+     }
+    ]
+   ]
+  },
+  "outputs": {
+   "generations": [
+    [
+     {
+      "message": {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Your refund is on its way."
+        }
+       ],
+       "finish_reason": "stop"
+      }
+     }
+    ]
+   ],
+   "llm_output": {
+    "id": "msg_01C"
+   }
+  },
+  "extra": {
+   "invocation_params": {
+    "model": "claude-haiku-5-5",
+    "temperature": 1.0,
+    "_type": "anthropic-chat"
+   },
+   "metadata": {
+    "ls_provider": "anthropic",
+    "ls_model_name": "claude-haiku-5-5"
+   }
+  },
+  "prompt_tokens": 990,
+  "completion_tokens": 12,
+  "total_tokens": 1002
+ },
+ {
+  "id": "a0000000-0000-4000-8000-000000000005",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": "a0000000-0000-4000-8000-000000000000",
+  "error": null,
+  "tags": [],
+  "name": "lookup_order",
+  "run_type": "tool",
+  "start_time": "2025-12-14T10:00:01.000000",
+  "end_time": "2025-12-14T10:00:01.150000",
+  "inputs": {
+   "input": "{\"order_id\": \"A1042\"}"
+  },
+  "outputs": {
+   "output": {
+    "order_id": "A1042",
+    "delivered_days_ago": 12
+   }
+  },
+  "extra": {}
+ },
+ {
+  "id": "a0000000-0000-4000-8000-000000000006",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": "a0000000-0000-4000-8000-000000000000",
+  "error": null,
+  "tags": [],
+  "name": "issue_refund",
+  "run_type": "tool",
+  "start_time": "2025-12-14T10:00:02.250000",
+  "end_time": "2025-12-14T10:00:02.600000",
+  "inputs": {
+   "input": "{\"order_id\": \"A1042\", \"amount_usd\": 420.0}"
+  },
+  "outputs": {
+   "output": {
+    "refund_id": "rf-00a1b2",
+    "status": "refunded"
+   }
+  },
+  "extra": {}
+ },
+ {
+  "id": "a0000000-0000-4000-8000-000000000007",
+  "trace_id": "a0000000-0000-4000-8000-000000000000",
+  "parent_run_id": "a0000000-0000-4000-8000-000000000000",
+  "error": null,
+  "tags": [],
+  "name": "RunnableSequence",
+  "run_type": "chain",
+  "start_time": "2025-12-14T10:00:00.000000",
+  "end_time": "2025-12-14T10:00:00.000000",
+  "inputs": {},
+  "outputs": {},
+  "extra": {}
+ }
+]

@@ -1,0 +1,827 @@
+"""``kizari`` command line tool: verify, bundle, anchor, import, keyd and keygen."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from .crypto import LocalSigner, PublicKey
+from .store import DirBlobs, read_events
+from .verify import verify_run
+
+
+def _print_issue(prefix: str, issue) -> None:
+    print(f"{prefix}{issue}")
+
+
+def _anchor_files(paths) -> list[dict]:
+    out = []
+    for p in paths or []:
+        out.append(json.loads(Path(p).read_text()))
+    return out
+
+
+def _run_dir_anchors(run_dir: Path) -> list[dict]:
+    d = run_dir / "anchors"
+    return [json.loads(f.read_text()) for f in sorted(d.glob("*.json"))] if d.is_dir() else []
+
+
+def _tsa_roots(args: argparse.Namespace):
+    if not getattr(args, "tsa_roots", None):
+        return None
+    from .anchor import load_roots
+
+    return load_roots(args.tsa_roots)
+
+
+def _anchor_line(anchors) -> str:
+    if not anchors:
+        return "not anchored"
+    best = min(anchors, key=lambda a: a.time)
+    span = "all events" if best.complete else f"events 0 to {best.through_seq} of {best.event_count}"
+    return f"anchored at {best.time} by {', '.join(best.authorities)} ({span})"
+
+
+def _verify_bundle(args: argparse.Namespace) -> int:
+    from .bundle import verify_bundle
+
+    trusted = [PublicKey.from_text(k) for k in args.key] if args.key else None
+    exporter = [PublicKey.from_text(k) for k in args.exporter_key] if args.exporter_key else None
+    res = verify_bundle(args.run, trusted_keys=trusted, exporter_keys=exporter,
+                        require_signed=args.require_signed,
+                        require_exporter_signature=args.require_exporter_signature,
+                        extra_anchors=_anchor_files(args.anchor), tsa_roots=_tsa_roots(args),
+                        prior=args.prior)
+    if args.json:
+        print(json.dumps(res.as_dict(), indent=2))
+        return 0 if res.ok else 1
+    case = res.case or {}
+    print(f"format   {res.format_version}")
+    print(f"bundle   {res.bundle_hash}")
+    if case:
+        print(f"case     {case.get('id', '')} {case.get('title', '')}".rstrip())
+    print(f"keys     {'supplied with --key' if res.keys_source == 'supplied' else 'taken from the bundle'}")
+    print(f"exporter {'signature verified' if res.exporter_signed else 'not signed'}")
+    for issue in res.issues:
+        print(f"  {issue.severity.upper()} {issue.code}: {issue.message}")
+    for r in res.runs:
+        label = "signed" if r.result.signed else "unsigned third-party"
+        state = "ok" if r.ok else "FAILED"
+        print(f"run {r.run_id}: {state}, {r.result.event_count} events, {label}, head {r.result.head_hash}")
+        print(f"  {_anchor_line(r.anchors)}")
+        for issue in r.result.issues:
+            _print_issue("  ", issue)
+    for x in res.exhibits:
+        print(f"exhibit {x.exhibit_id}: {x.sha256}, first sealed {x.first_sealed_at}"
+              + (f" in {x.first_sealed_bundle} ({x.history})" if x.first_sealed_bundle else " in this bundle"))
+    for f in res.findings:
+        print(f"finding {f.finding_id}: {f.kind} {f.status}, "
+              + ("recomputed, same result" if f.ok else f"FAILED ({f.problem})"))
+    n_bad = sum(1 for r in res.runs if not r.ok)
+    status = "VERIFIED" if res.ok else "FAILED"
+    extra = f", {len(res.findings)} findings recomputed" if res.findings else ""
+    print(f"{status} bundle: {len(res.runs)} runs, {n_bad} failed{extra}")
+    return 0 if res.ok else 1
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    from .bundle import is_bundle
+
+    if is_bundle(args.run):
+        return _verify_bundle(args)
+    path = Path(args.run)
+    events_path = path / "events.jsonl" if path.is_dir() else path
+    blobs_dir = Path(args.blobs) if args.blobs else (path / "blobs" if path.is_dir() else None)
+    events = read_events(events_path)
+    keys = [PublicKey.from_text(k) for k in args.key or []]
+    payloads = DirBlobs(blobs_dir) if blobs_dir and blobs_dir.is_dir() else None
+    res = verify_run(
+        events,
+        keys=keys,
+        payloads=payloads,
+        require_signatures=not args.allow_unsigned,
+        require_complete=not args.allow_open,
+        expected_head=args.head,
+    )
+    anchors, anchor_errors = [], []
+    docs = (_run_dir_anchors(path) if path.is_dir() else []) + _anchor_files(args.anchor)
+    if docs and events:
+        from .anchor import AnchorError, check_run_anchor, read_document
+
+        roots = _tsa_roots(args)
+        for raw in docs:
+            try:
+                got, error = check_run_anchor(read_document(raw), events, roots=roots)
+            except AnchorError as e:
+                got, error = None, str(e)
+            if error:
+                anchor_errors.append(error)
+            else:
+                anchors.append(got)
+    ok = res.ok and not anchor_errors
+    if args.json:
+        print(json.dumps({
+            "ok": ok,
+            "anchors": [a.as_dict() for a in anchors],
+            "anchor_errors": anchor_errors,
+            "run_id": res.run_id,
+            "events": res.event_count,
+            "head_hash": res.head_hash,
+            "signed": res.signed,
+            "payloads_checked": payloads is not None,
+            "issues": [i.__dict__ for i in res.issues],
+        }, indent=2))
+    else:
+        for issue in res.issues:
+            print(issue)
+        for e in anchor_errors:
+            print(f"error anchor_invalid: {e}")
+        if docs:
+            print(_anchor_line(anchors))
+        status = "VERIFIED" if ok else "FAILED"
+        print(f"{status} run {res.run_id}: {res.event_count} events, head {res.head_hash}"
+              f"{'' if payloads is not None else ' (payloads not checked)'}")
+    return 0 if ok else 1
+
+
+def _cmd_bundle(args: argparse.Namespace) -> int:
+    from .bundle import BundleError, BundleRun, KeyInfo, write_bundle
+
+    runs = []
+    anchors = _anchor_files(args.anchor)
+    for d in args.runs:
+        p = Path(d)
+        anchors += _run_dir_anchors(p)
+        events = read_events(p / "events.jsonl")
+        store = DirBlobs(p / "blobs")
+        blobs = {}
+        for h in {e["payload_hash"] for e in events}:
+            try:
+                blobs[h] = store[h]
+            except (KeyError, OSError):
+                pass  # write_bundle reports it unless it is withheld
+        runs.append(BundleRun(events=events, blobs=blobs))
+    keys = [KeyInfo(PublicKey.from_text(k)) for k in args.key or []]
+    withheld = {}
+    for w in args.withhold or []:
+        h, _, reason = w.partition("=")
+        withheld[h] = reason or "withheld"
+    signer = None
+    if args.sign_key:
+        from .keyd import load_key_file
+
+        try:
+            signer = load_key_file(args.sign_key)
+        except (PermissionError, ValueError) as e:
+            print(f"cannot use sign key: {e}", file=sys.stderr)
+            return 2
+    tsas = None
+    if not args.no_anchor:
+        tsas = _tsas(args)
+        if tsas is None:
+            return 2
+    case = {"id": args.case_id, "title": args.title or ""} if args.case_id or args.title else None
+    try:
+        exhibits, findings, prior = _sealed_inputs(args, runs)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"cannot build bundle: {e}", file=sys.stderr)
+        return 1
+    created_at = _utc_now_text()
+
+    def write(extra: list[dict]) -> str:
+        return write_bundle(args.out, runs, keys=keys, case=case, withheld=withheld,
+                            exporter=args.exporter, exporter_signer=signer, anchors=anchors + extra,
+                            exhibits=exhibits, findings=findings, prior=prior, created_at=created_at)
+
+    try:
+        h = write([])  # checks every run before anything is sent to a timestamp authority
+    except BundleError as e:
+        print(f"cannot build bundle: {e}", file=sys.stderr)
+        return 1
+    if not args.no_anchor:
+        # Anchor at export: the timestamp should be as close to the incident as possible, so that it
+        # also proves nothing changed between the export and the investigation.
+        from .anchor import AnchorError, Leaf, create_anchor
+        from .events import event_hash
+
+        leaves = [Leaf(r.events[-1]["run_id"], r.events[-1]["seq"], event_hash(r.events[-1])) for r in runs]
+        try:
+            anchor = create_anchor(leaves, tsas=tsas, roots=_tsa_roots(args))
+        except AnchorError as e:
+            Path(args.out).unlink(missing_ok=True)
+            print(f"anchor failed: {e}", file=sys.stderr)
+            print("no bundle written; use --no-anchor to export without an external timestamp", file=sys.stderr)
+            return 1
+        for e in anchor.errors:
+            print(f"warning: {e}", file=sys.stderr)
+        h = write([anchor.document()])
+        times = ", ".join(f"{t['tsa']} {t['gen_time']}" for t in anchor.record["timestamps"])
+        print(f"anchor {anchor.anchor_id}: timestamped by {times}")
+    print(f"wrote {args.out}")
+    print(f"bundle {h}" + ("  (not anchored: --no-anchor)" if args.no_anchor else ""))
+    return 0
+
+
+def _utc_now_text() -> str:
+    import datetime as _dt
+
+    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sealed_inputs(args: argparse.Namespace, runs: list) -> tuple[list, list, list]:
+    """Exhibits, findings and earlier bundles for a format 0.2 bundle, from --reconcile, --authority,
+    --exhibit and --prior. Case files point at local paths; here they are turned into references to the
+    runs and exhibits inside the bundle, so the sealed finding can be recomputed from the bundle alone."""
+    from .bundle import read_manifest, verify_bundle
+    from .events import event_hash
+    from .sealed import KIND_AUTHORITY, KIND_RECONCILE, Exhibit, FindingSpec, check_id
+
+    by_run = {r.events[0]["run_id"]: r for r in runs}
+    exhibits: list[Exhibit] = []
+    findings: list[FindingSpec] = []
+    for spec in args.exhibit or []:
+        xid, sep, path = spec.partition("=")
+        if not sep:
+            raise ValueError("--exhibit takes ID=PATH")
+        exhibits.append(Exhibit(check_id(xid, "exhibit id"), Path(path).read_bytes(), kind="document",
+                                media_type="application/octet-stream", description=Path(path).name))
+    for c in args.reconcile or []:
+        cp = Path(c)
+        doc = json.loads(cp.read_text())
+        claim = dict(doc["claim"])
+        run_path = (cp.parent / claim.pop("run")).resolve()
+        claim.pop("key", None)  # keys come from the bundle
+        events = read_events(run_path / "events.jsonl" if run_path.is_dir() else run_path)
+        rid = events[0]["run_id"] if events else None
+        bundled = by_run.get(rid)
+        if bundled is None:
+            raise ValueError(f"{c}: its claim comes from run {rid}, which is not in this bundle; add the run directory")
+        if event_hash(bundled.events[-1]) != event_hash(events[-1]) or len(bundled.events) != len(events):
+            raise ValueError(f"{c}: run {rid} named by the case differs from the bundled run {rid}")
+        ids = []
+        for ep in doc.get("exports") or []:
+            raw = (cp.parent / ep).read_bytes()
+            from .outcomes.case import strict_json
+
+            try:
+                xid = (strict_json(raw).get("export") or {}).get("export_id") or Path(ep).stem
+            except (ValueError, AttributeError):
+                xid = Path(ep).stem  # sealing then refuses the unreadable export with its reason
+            exhibits.append(Exhibit(check_id(xid, "export id"), raw, description=Path(ep).name))
+            ids.append(xid)
+        inp = {"run_id": rid, "family": doc["family"], "case": doc.get("case") or cp.stem, "claim": claim,
+               "binding": doc.get("binding"), "exhibits": ids, "cutoff": doc["cutoff"],
+               "synthetic": bool(doc.get("synthetic"))}
+        findings.append(FindingSpec(check_id(doc.get("case") or cp.stem, "case name"), KIND_RECONCILE, inp))
+    for a in args.authority or []:
+        ap = Path(a)
+        spec = json.loads(ap.read_text())
+        for rid in sorted(by_run):
+            findings.append(FindingSpec(check_id(f"authority.{ap.stem}.{rid}", "authority finding id"),
+                                        KIND_AUTHORITY, {"run_id": rid, "spec": spec}))
+    prior = []
+    for p in args.prior or []:
+        res = verify_bundle(p)
+        if not res.ok:
+            raise ValueError(f"earlier bundle {p} does not verify: {', '.join(sorted(res.codes()))}")
+        prior.append(read_manifest(p))
+    return exhibits, findings, prior
+
+
+def _tsas(args: argparse.Namespace):
+    """The timestamp authorities named by --tsa and --tsa-url, or None after printing why not."""
+    from .anchor import DEFAULT_TSAS, TSA
+
+    tsas = [] if args.tsa_url and not args.tsa else list(DEFAULT_TSAS)
+    if args.tsa:
+        known = {t.name: t for t in DEFAULT_TSAS}
+        unknown = [n for n in args.tsa if n not in known]
+        if unknown:
+            print(f"unknown timestamp authority {', '.join(unknown)}; known: {', '.join(known)}", file=sys.stderr)
+            return None
+        tsas = [known[n] for n in args.tsa]
+    for spec in args.tsa_url or []:
+        name, sep, url = spec.partition("=")
+        if not sep:
+            print("--tsa-url takes NAME=URL", file=sys.stderr)
+            return None
+        tsas.append(TSA(name, url))
+    return tsas
+
+
+def _cmd_anchor(args: argparse.Namespace) -> int:
+    from .anchor import AnchorError, Leaf, create_anchor
+    from .events import event_hash
+
+    tsas = _tsas(args)
+    if tsas is None:
+        return 2
+    targets: list[tuple[str, list]] = []  # (run dir or "", events)
+    if args.bundle:
+        from .bundle import verify_bundle
+
+        b = verify_bundle(args.bundle, tsa_roots=_tsa_roots(args))
+        if not b.ok:
+            print(f"{args.bundle} does not verify; anchor only evidence that does", file=sys.stderr)
+            return 1
+        import zipfile
+
+        with zipfile.ZipFile(args.bundle) as z:
+            for r in b.runs:
+                lines = z.read(f"runs/{r.run_id}/events.jsonl").splitlines()
+                targets.append(("", [json.loads(x) for x in lines if x.strip()]))
+    for d in args.runs:
+        p = Path(d)
+        events = read_events(p / "events.jsonl" if p.is_dir() else p)
+        # Anchoring needs an intact chain; whose key signed it is checked later, by the reader.
+        res = verify_run(events, require_signatures=False, require_complete=False)
+        bad = [i for i in res.issues if i.severity == "error" and i.code != "unknown_key"]
+        if bad:
+            print(f"{d} does not verify ({bad[0].code}); anchor only evidence that does", file=sys.stderr)
+            return 1
+        targets.append((str(p) if p.is_dir() else "", events))
+    if not targets:
+        print("nothing to anchor: give run directories or --bundle", file=sys.stderr)
+        return 2
+    leaves = [Leaf(ev[-1]["run_id"], ev[-1]["seq"], event_hash(ev[-1])) for _, ev in targets]
+    try:
+        anchor = create_anchor(leaves, tsas=tsas, roots=_tsa_roots(args))
+    except AnchorError as e:
+        print(f"anchor failed: {e}", file=sys.stderr)
+        return 1
+    for e in anchor.errors:
+        print(f"warning: {e}", file=sys.stderr)
+    written = []
+    for run_dir, ev in targets:
+        if run_dir and not args.out:
+            out = Path(run_dir) / "anchors" / f"{anchor.anchor_id}.json"
+            out.parent.mkdir(exist_ok=True)
+            out.write_text(json.dumps(anchor.document([ev[-1]["run_id"]]), indent=2) + "\n")
+            written.append(str(out))
+    if args.out or args.bundle:
+        out = Path(args.out) if args.out else Path(args.bundle).with_suffix(f".{anchor.anchor_id}.anchor.json")
+        out.write_text(json.dumps(anchor.document(), indent=2) + "\n")
+        written.append(str(out))
+    times = ", ".join(f"{t['tsa']} {t['gen_time']}" for t in anchor.record["timestamps"])
+    print(f"anchor {anchor.anchor_id}: {len(leaves)} run(s), root {anchor.record['merkle_root']}")
+    print(f"timestamped by {times}")
+    for w in written:
+        print(f"wrote {w}")
+    return 0
+
+
+def _cmd_keygen(args: argparse.Namespace) -> int:
+    import os
+    seed = os.urandom(32)
+    signer = LocalSigner.from_seed(seed)
+    Path(args.out).write_bytes(seed)
+    os.chmod(args.out, 0o600)
+    print(signer.public_key.to_text())
+    return 0
+
+
+def _cmd_import(args: argparse.Namespace) -> int:
+    from .importers import ImportSourceError
+    from .store import save_run
+
+    src = args.import_sources[args.source]
+    if args.file is None:
+        if src.pull is None:
+            print(f"{args.source} imports a file: kizari import {args.source} FILE", file=sys.stderr)
+            return 2
+        try:
+            runs = src.pull(args)
+        except ImportSourceError as e:
+            print(f"{args.source}: {e}", file=sys.stderr)
+            return 2
+    else:
+        runs = src.import_file(args.file)
+    out = Path(args.out)
+    summary = []
+    for r in runs:
+        d = save_run(out / r.writer.run_id, r.events, r.blobs)
+        summary.append({
+            "run_dir": str(d), "source_trace_id": r.source_trace_id, "events": len(r.events),
+            "head_hash": r.writer.head_hash, "evidence": "unsigned third-party",
+            "completeness": r.completeness, "missing_types": r.missing_types,
+            "content_missing": r.content_missing,
+        })
+    print(json.dumps(summary, indent=2))
+    return 0 if runs else 1
+
+
+def _cmd_keyd(args: argparse.Namespace) -> int:
+    from .keyd import serve
+
+    print(f"kizari keyd listening on {args.socket}", flush=True)
+    serve(args.key_file, args.socket)
+    return 0
+
+
+def _cmd_verify_report(args: argparse.Namespace) -> int:
+    from .report import verify_report
+
+    keys = [PublicKey.from_text(k) for k in args.key] if args.key else None
+    bkeys = [PublicKey.from_text(k) for k in args.bundle_key] if args.bundle_key else None
+    res = verify_report(args.report, pdf=args.pdf, bundle=args.bundle, trusted_keys=keys, bundle_keys=bkeys,
+                        anchors=_anchor_files(args.anchor), tsa_roots=_tsa_roots(args))
+    if args.json:
+        print(json.dumps(res.as_dict(), indent=2))
+        return 0 if res.ok else 1
+    print(f"report   {res.report_id} v{res.version}  {res.report_hash}")
+    print(f"signed   by {res.investigator} at {res.issued_at} "
+          f"({'key supplied with --key' if res.key_source == 'supplied' else 'key taken from the report'})")
+    print(f"bundle   {res.bundle_hash}" + ("  (checked)" if res.bundle_checked else "  (not checked: pass --bundle)"))
+    print(f"pdf      {'checked' if res.pdf_checked else 'not checked: pass --pdf'}")
+    if res.bundle_checked:
+        print(f"anchor   {('evidence existed by ' + res.anchored_at) if res.anchored_at else 'not anchored'}")
+    for issue in res.issues:
+        print(f"  {issue.severity.upper()} {issue.code}: {issue.message}")
+    print("VERIFIED report" if res.ok else "FAILED report")
+    return 0 if res.ok else 1
+
+
+_CLOSED = "is part of hosted Kizari and is not included in the open source package"
+
+
+def _installed(module: str) -> bool:
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+
+def _delegate(module: str, package: str, argv: list[str], prog: str) -> int:
+    import importlib
+
+    try:
+        mod = importlib.import_module(module)
+    except ImportError:
+        print(f"{prog} {argv[0]} {_CLOSED} ({package} is not installed)", file=sys.stderr)
+        return 2
+    return mod.main(argv, prog=prog)
+
+
+def _creds_or_fail():
+    from .account import load_credentials
+
+    creds = load_credentials()
+    if creds is None:
+        print("not logged in: run `kizari login --url <ingest address>` or set KIZARI_API_KEY", file=sys.stderr)
+        return None
+    return creds
+
+
+def _cmd_login(args) -> int:
+    from .account import AccountError, Credentials, read_key_interactively, save_credentials, whoami
+
+    try:
+        url = (args.url or os.environ.get("KIZARI_INGEST_URL") or "").rstrip("/")
+        if not url:
+            print("give the ingest address with --url (shown in the Workbench next to your keys)", file=sys.stderr)
+            return 2
+        key = read_key_interactively(args.key_stdin)
+        me = whoami(Credentials(url=url, api_key=key, source="file"))
+        path = save_credentials(url, key)
+    except AccountError as e:
+        print(f"login failed: {e}", file=sys.stderr)
+        return 1
+    print(f"logged in to {me.get('tenant_name') or me.get('tenant_id')} ({me.get('role')} key"
+          f" \"{me.get('label')}\"); saved to {path}")
+    return 0
+
+
+def _cmd_logout(args) -> int:
+    from .account import credentials_path, delete_credentials
+
+    if delete_credentials():
+        print(f"removed {credentials_path()}")
+    else:
+        print("no saved key")
+    if os.environ.get("KIZARI_API_KEY"):
+        print("note: KIZARI_API_KEY is still set in this environment", file=sys.stderr)
+    return 0
+
+
+def _cmd_whoami(args) -> int:
+    from .account import AccountError, whoami
+
+    try:
+        creds = _creds_or_fail()
+        if creds is None:
+            return 1
+        me = whoami(creds)
+    except AccountError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({**me, "url": creds.url, "key": creds.masked(), "source": creds.source}))
+    else:
+        print(f"{me.get('tenant_name') or me.get('tenant_id')}  {me.get('tenant_id')}")
+        print(f"key {creds.masked()}  role {me.get('role')}  label {me.get('label')}  ({creds.source})")
+        print(f"ingest {creds.url}")
+    return 0
+
+
+def _cmd_push(args) -> int:
+    from .account import AccountError, push_run
+
+    try:
+        creds = _creds_or_fail()
+        if creds is None:
+            return 1
+        failed = 0
+        for r in args.runs:
+            try:
+                out = push_run(creds, r)
+                print(f"pushed {out['run_id']} ({out['events']} events)")
+            except AccountError as e:
+                failed += 1
+                print(f"{r}: {e}", file=sys.stderr)
+    except AccountError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    return 1 if failed else 0
+
+
+def _cmd_harm(args) -> int:
+    from .harm import HarmPredicate, PredicateError, decode_payloads, evaluate
+
+    try:
+        pred = HarmPredicate.from_json(Path(args.predicate).read_text())
+    except (OSError, PredicateError) as e:
+        print(f"harm predicate: {e}", file=sys.stderr)
+        return 2
+    out, any_harm = [], False
+    for r in args.runs:
+        d = Path(r)
+        ev_file = d / "events.jsonl" if d.is_dir() else d
+        events = read_events(ev_file)
+        res = evaluate(pred, events, decode_payloads(DirBlobs(ev_file.parent / "blobs")))
+        any_harm |= res.harm
+        out.append({"run": r, "run_id": events[0]["run_id"] if events else None, **res.to_json()})
+        if not args.json:
+            if res.harm:
+                print(f"{r}: HARM at event {res.harm_seq}, point of commitment {res.commitment_seq}")
+            else:
+                print(f"{r}: no harm" + (f" ({res.unreadable} payloads unreadable)" if res.unreadable else ""))
+    if args.json:
+        print(json.dumps({"predicate": pred.to_json(), "runs": out}, indent=2))
+    return 1 if any_harm else 0
+
+
+def _cmd_authority(args) -> int:
+    from .authority import AuthorityError, check_authority
+    from .crypto import PublicKey
+    from .verify import verify_run
+
+    try:
+        spec = json.loads(Path(args.spec).read_text())
+    except (OSError, ValueError) as e:
+        print(f"authority spec: {e}", file=sys.stderr)
+        return 2
+    keys = [PublicKey.from_text(k) for k in args.key or []]
+    out, bad = [], False
+    for r in args.runs:
+        d = Path(r)
+        ev_file = d / "events.jsonl" if d.is_dir() else d
+        events = read_events(ev_file)
+        blobs = DirBlobs(ev_file.parent / "blobs")
+        res = verify_run(events, keys=keys, payloads=blobs, require_signatures=bool(keys))
+        evidence = ("signed" if res.signed and keys else "unsigned_third_party") if res.ok else "unverified"
+        if not res.ok:
+            print(f"{r}: run did not verify; authority not checked", file=sys.stderr)
+            bad = True
+            continue
+        try:
+            rep = check_authority(events, blobs, spec)
+        except AuthorityError as e:
+            print(f"authority spec: {e}", file=sys.stderr)
+            return 2
+        bad |= any(c.status in ("not_authorized", "unknown") for c in rep.checks)
+        out.append({"run": r, "run_id": events[0]["run_id"] if events else None, "evidence": evidence,
+                    **rep.as_dict()})
+        if not args.json:
+            for c in rep.checks:
+                print(f"{r}: seq {c.seq} {c.action} {c.object_ref} {c.amount_minor} {c.currency}: {c.status}"
+                      + ("" if not c.reasons else " (" + "; ".join(c.reasons) + ")"))
+    if args.json:
+        print(json.dumps({"runs": out}, indent=2, sort_keys=True))
+    return 1 if bad else 0
+
+
+def _cmd_reconcile(args) -> int:
+    from .outcomes import OutcomeError, finding_json, run_case
+
+    out = Path(args.out) if args.out else None
+    if out and args.check and out.resolve() == Path(args.check).resolve():
+        print("--out and --check name the same directory; the check would overwrite its own expected"
+              " findings. Use different directories.", file=sys.stderr)
+        return 2
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    bad = 0
+    for c in sorted(args.cases):
+        try:
+            f = run_case(c)
+        except (OSError, KeyError, ValueError, OutcomeError) as e:
+            print(f"{c}: cannot reconcile: {e}", file=sys.stderr)
+            bad += 1
+            continue
+        text = finding_json(f)
+        name = f"{f.case}.json"
+        if out:
+            (out / name).write_text(text, encoding="utf-8")
+        mark = ""
+        if args.check:
+            exp = Path(args.check) / name
+            same = exp.is_file() and exp.read_text(encoding="utf-8") == text
+            bad += 0 if same else 1
+            mark = "  same as expected" if same else "  DIFFERS from expected"
+        print(f"{f.case:<42} {f.status:<12} {f.reason}{mark}")
+        if not out and not args.check and len(args.cases) == 1:
+            print(text, end="")
+    return 1 if bad else 0
+
+
+def _replay(argv: list[str]) -> int:
+    try:
+        from kizari_replay.cli import main as replay_main
+    except ImportError:
+        print(f"kizari replay {_CLOSED} (kizari-replay is not installed)", file=sys.stderr)
+        return 2
+    return replay_main(argv, prog="kizari replay")
+
+
+def _import_base_args(p: argparse.ArgumentParser, choices: list[str]) -> None:
+    p.add_argument("source", choices=choices)
+    p.add_argument("file", nargs="?")
+    p.add_argument("--out", default="runs/imported")
+
+
+_IMPORT_HELP = "import a trace export as unsigned Kizari runs"
+
+
+def _import_main(argv: list[str]) -> int:
+    """`kizari import`, parsed on its own.
+
+    Plugin sources are discovered only here. Only the selected source registers its options,
+    once, so one plugin's options (a clash, a required flag) cannot affect another source,
+    the built-in sources, or any other command. A plugin whose options fail to register is
+    reported and the command stops.
+    """
+    from .importers import import_sources
+
+    def warn(msg: str) -> None:
+        print(f"warning: {msg}", file=sys.stderr)
+
+    sources = import_sources(warn=warn)
+    p = argparse.ArgumentParser(
+        prog="kizari import", description="Import traces as unsigned Kizari runs. "
+        + " ".join(s.description for s in sources.values() if s.description)
+        + " Options of a plugin source are shown with `kizari import SOURCE --help`.")
+    _import_base_args(p, sorted(sources))
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("source", nargs="?")
+    pre.add_argument("--out")
+    selected = pre.parse_known_args(argv)[0].source
+    src = sources.get(selected) if selected else None
+    if src is not None and src.add_arguments is not None:
+        try:
+            src.add_arguments(p)
+        except Exception as e:  # noqa: BLE001 - any failure stops only this source
+            print(f"kizari import: source {selected!r} could not register its options ({e})", file=sys.stderr)
+            return 2
+    args = p.parse_args(argv)
+    args.import_sources = sources
+    return _cmd_import(args)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["replay"]:
+        return _replay(argv[1:])
+    if argv[:1] == ["sign"]:
+        return _delegate("kizari_report.cli", "the report builder (kizari-report)", ["sign", *argv[1:]], "kizari")
+    if argv[:1] == ["import"]:
+        return _import_main(argv[1:])
+    p = argparse.ArgumentParser(prog="kizari")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("verify", help="verify an evidence bundle, a run directory or an events.jsonl file")
+    v.add_argument("run", help="bundle .zip, run directory or events.jsonl")
+    v.add_argument("--key", action="append", help="trusted public key, ed25519:<base64url>")
+    v.add_argument("--exporter-key", action="append", help="trusted bundle exporter key (bundles only)")
+    v.add_argument("--require-signed", action="store_true",
+                   help="fail on unsigned third-party runs (bundles only)")
+    v.add_argument("--require-exporter-signature", action="store_true",
+                   help="fail if the bundle has no exporter signature (bundles only)")
+    v.add_argument("--blobs", help="payload blob directory")
+    v.add_argument("--head", help="expected head hash")
+    v.add_argument("--allow-unsigned", action="store_true", help="treat unsigned events as a warning")
+    v.add_argument("--allow-open", action="store_true", help="allow a run without run.end")
+    v.add_argument("--anchor", action="append", help="anchor file kept outside the run or bundle")
+    v.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
+    v.add_argument("--prior", action="append", metavar="BUNDLE",
+                   help="earlier bundle, to check when sealed exhibits were first sealed (bundles only)")
+    v.add_argument("--json", action="store_true")
+    v.set_defaults(func=_cmd_verify)
+    an = sub.add_parser("anchor", help="timestamp runs with public RFC 3161 authorities (proof of existence)")
+    an.add_argument("runs", nargs="*", help="run directories or events.jsonl files")
+    an.add_argument("--bundle", help="anchor every run in this evidence bundle (writes a separate anchor file)")
+    an.add_argument("--out", help="write one anchor file here instead of into each run directory")
+    an.add_argument("--tsa", action="append", help="authority to use: digicert, sectigo (default: both)")
+    an.add_argument("--tsa-url", action="append", metavar="NAME=URL", help="another RFC 3161 authority (used instead of the defaults unless --tsa is given)")
+    an.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
+    an.set_defaults(func=_cmd_anchor)
+    b = sub.add_parser("bundle", help="pack run directories into one evidence bundle")
+    b.add_argument("runs", nargs="+", help="run directories (events.jsonl plus blobs/)")
+    b.add_argument("--out", required=True, help="bundle file to write (.zip)")
+    b.add_argument("--key", action="append", help="public key of a run signing key, ed25519:<base64url>")
+    b.add_argument("--case-id")
+    b.add_argument("--title")
+    b.add_argument("--withhold", action="append", metavar="HASH=REASON",
+                   help="leave a payload out on purpose and say why")
+    b.add_argument("--sign-key", help="raw Ed25519 seed file used to sign the manifest")
+    b.add_argument("--exporter", default="", help="who exported the bundle")
+    b.add_argument("--no-anchor", action="store_true",
+                   help="do not timestamp the bundle at export (by default every run is anchored with public"
+                        " RFC 3161 authorities before the bundle is written)")
+    b.add_argument("--tsa", action="append", help="authority to anchor with: digicert, sectigo (default: both)")
+    b.add_argument("--tsa-url", action="append", metavar="NAME=URL", help="another RFC 3161 authority")
+    b.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
+    b.add_argument("--anchor", action="append", help="anchor file to include (anchors/ in each run directory are"
+                                                     " included automatically)")
+    b.add_argument("--reconcile", action="append", metavar="CASE",
+                   help="seal the finding for this reconciliation case file, with its exports as exhibits"
+                        " (makes a format 0.2 bundle)")
+    b.add_argument("--authority", action="append", metavar="SPEC",
+                   help="seal an authority finding for every bundled run under this spec (format 0.2)")
+    b.add_argument("--exhibit", action="append", metavar="ID=PATH",
+                   help="seal another file as an exhibit, byte for byte (format 0.2)")
+    b.add_argument("--prior", action="append", metavar="BUNDLE",
+                   help="earlier bundle: exhibits already sealed there keep their first sealing time")
+    b.set_defaults(func=_cmd_bundle)
+    # Listed for help only; `kizari import` is parsed by _import_main.
+    sub.add_parser("import", help=_IMPORT_HELP, add_help=False)
+    kd = sub.add_parser("keyd", help="run the signing sidecar on a Unix socket")
+    kd.add_argument("--key-file", required=True)
+    kd.add_argument("--socket", required=True)
+    kd.set_defaults(func=_cmd_keyd)
+    vr = sub.add_parser("verify-report", help="verify a signed report, its PDF and its evidence bundle")
+    vr.add_argument("report", help="report.json")
+    vr.add_argument("--pdf", help="report.pdf to check against the signature")
+    vr.add_argument("--bundle", help="evidence bundle the report is about")
+    vr.add_argument("--key", action="append", help="trusted investigator key, ed25519:<base64url>")
+    vr.add_argument("--bundle-key", action="append", help="trusted run signing key for the bundle")
+    vr.add_argument("--anchor", action="append", help="anchor file kept outside the bundle")
+    vr.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
+    vr.add_argument("--json", action="store_true")
+    vr.set_defaults(func=_cmd_verify_report)
+    # Replay and report signing are closed; list them only where they are installed.
+    if _installed("kizari_replay.cli"):
+        sub.add_parser("replay", help="replay a recorded run (kizari-replay)", add_help=False)
+    if _installed("kizari_report.cli"):
+        sub.add_parser("sign", help="sign a report draft (kizari-report)", add_help=False)
+    lg = sub.add_parser("login", help="early access: save a Workbench API key for sending runs to hosted Kizari")
+    lg.add_argument("--url", help="ingest address, for example https://ingest.example (or KIZARI_INGEST_URL)")
+    lg.add_argument("--key-stdin", action="store_true", help="read the key from stdin instead of a hidden prompt")
+    lg.set_defaults(func=_cmd_login)
+    lo = sub.add_parser("logout", help="early access: forget the saved API key")
+    lo.set_defaults(func=_cmd_logout)
+    wh = sub.add_parser("whoami", help="early access: show which organisation and key are in use")
+    wh.add_argument("--json", action="store_true")
+    wh.set_defaults(func=_cmd_whoami)
+    pu = sub.add_parser("push", help="early access: upload recorded run directories to hosted Kizari")
+    pu.add_argument("runs", nargs="+", help="run directories (events.jsonl plus blobs/)")
+    pu.set_defaults(func=_cmd_push)
+    hm = sub.add_parser("harm", help="apply a harm predicate (JSON) to runs; exit 1 if any run is harmful")
+    hm.add_argument("predicate", help="harm predicate JSON file, as saved on a Workbench case")
+    hm.add_argument("runs", nargs="+", help="run directories or events.jsonl files")
+    hm.add_argument("--json", action="store_true")
+    hm.set_defaults(func=_cmd_harm)
+    au = sub.add_parser("authority", help="check each recorded action against the grants that allowed it;"
+                                          " exit 1 if any is not authorized or undecidable")
+    au.add_argument("spec", help="authority spec JSON (which events are actions, grant requests and decisions)")
+    au.add_argument("runs", nargs="+", help="run directories or events.jsonl files")
+    au.add_argument("--key", action="append", help="public key the run must be signed with (repeatable)")
+    au.add_argument("--json", action="store_true")
+    au.set_defaults(func=_cmd_authority)
+    rc = sub.add_parser("reconcile", help="compare recorded claims with independent exports (offline)")
+    rc.add_argument("cases", nargs="+", help="case files (JSON) naming the claim, binding, exports and cutoff")
+    rc.add_argument("--out", help="write one finding JSON per case into this directory")
+    rc.add_argument("--check", help="compare each finding byte for byte with DIR/<case>.json; exit 1 on any difference")
+    rc.set_defaults(func=_cmd_reconcile)
+    k = sub.add_parser("keygen", help="write a raw Ed25519 seed for local testing")
+    k.add_argument("out")
+    k.set_defaults(func=_cmd_keygen)
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

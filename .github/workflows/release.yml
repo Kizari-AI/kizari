@@ -1,0 +1,97 @@
+name: release
+
+# Publishes kizari to PyPI and @kizari/recorder to npm from a version tag, after the same checks
+# as CI. Both publish jobs run in the "release" environment, which must require a reviewer's
+# approval in the repository settings. No long-lived tokens: PyPI uses trusted publishing (OIDC)
+# and npm uses provenance with trusted publishing. js/package.json keeps "private": true until a
+# release is approved, so `npm publish` refuses until that line is removed in a reviewed change.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "testpypi publishes the Python package to TestPyPI only"
+        type: choice
+        options: [testpypi]
+        default: testpypi
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: The tag names the version both packages carry
+        if: github.event_name == 'push'
+        run: |
+          PV=$(python -c "import re;print(re.search(r'\"(.+)\"', open('python/src/kizari/_version.py').read())[1])")
+          JV=$(node -p "require('./js/package.json').version")
+          test "v$PV" = "$GITHUB_REF_NAME" && test "v$JV" = "$GITHUB_REF_NAME"
+      - run: pip install build
+      - run: python scripts/check_dist.py all "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist/
+
+  testpypi:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/python
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/python
+
+  npm:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Publish the tarball that CI checked
+        run: npm publish dist/js/kizari-recorder-*.tgz --provenance --access public

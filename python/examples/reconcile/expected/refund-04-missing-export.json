@@ -1,0 +1,74 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "processor id the refund API returned for rf-0800 (synthetic mapping)",
+    "claim_ref": "rf-0800",
+    "mapping": "cross_system",
+    "observation_refs": [
+      "re_800"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "refund-04-missing-export",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "amount_minor": 80000,
+      "currency": "USD",
+      "status": "refunded"
+    },
+    "event_hash": "sha256:b962834422613e3dd8cbbca9041596a20666987e7c2f417c7a68d2e14376c4a3",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "B2210",
+    "provenance": {
+      "amount": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.amount_usd"
+      },
+      "currency": {
+        "evidence": "case_file",
+        "from": "case_file"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.order_id"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.refund_id"
+      },
+      "status": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.status"
+      }
+    },
+    "run_id": "run_refund-b2210",
+    "source_ref": "rf-0800",
+    "tenant": "tn_demo"
+  },
+  "comparator": "money/0.1",
+  "contradictions": [],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [],
+  "family": "money.refund",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [
+    "no export was supplied; the outcome is unknown, not negative"
+  ],
+  "observed": null,
+  "reason": "missing_export",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [],
+  "status": "unknown"
+}

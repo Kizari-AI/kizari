@@ -1,0 +1,24 @@
+{
+  "export": {
+    "account": "acct_northwind",
+    "export_id": "exp-amount",
+    "exported_at": "2026-12-02T06:00:00Z",
+    "source": "synthetic-processor",
+    "synthetic": true,
+    "tenant": "tn_demo",
+    "version": "1"
+  },
+  "records": [
+    {
+      "object_ref": "B2210",
+      "observed_at": "2026-12-01T10:05:00Z",
+      "record_id": "evt_1",
+      "ref": "re_800",
+      "values": {
+        "amount_minor": 75000,
+        "currency": "USD",
+        "status": "succeeded"
+      }
+    }
+  ]
+}

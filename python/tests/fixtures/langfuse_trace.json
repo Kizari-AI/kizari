@@ -1,0 +1,218 @@
+{
+ "id": "lf-trace-0001",
+ "name": "refund-bot",
+ "timestamp": "2025-12-14T10:00:00.000Z",
+ "input": "Refund order A1042 please.",
+ "output": "Your refund is on its way.",
+ "observations": [
+  {
+   "id": "obs-ret",
+   "traceId": "lf-trace-0001",
+   "type": "RETRIEVER",
+   "name": "kb",
+   "startTime": "2025-12-14T10:00:00.050Z",
+   "endTime": "2025-12-14T10:00:00.110Z",
+   "input": {
+    "query": "Refund order A1042 please."
+   },
+   "output": {
+    "documents": [
+     {
+      "id": "kb-refunds-001",
+      "content": "Refunds within 30 days of delivery."
+     }
+    ]
+   },
+   "parentObservationId": "obs-agent",
+   "level": "DEFAULT"
+  },
+  {
+   "id": "obs-gen-0",
+   "traceId": "lf-trace-0001",
+   "type": "GENERATION",
+   "name": "anthropic.messages",
+   "startTime": "2025-12-14T10:00:00.120Z",
+   "endTime": "2025-12-14T10:00:00.980Z",
+   "model": "claude-haiku-5-5",
+   "modelParameters": {
+    "temperature": 1.0
+   },
+   "input": [
+    {
+     "role": "user",
+     "parts": [
+      {
+       "type": "text",
+       "content": "Refund order A1042 please."
+      }
+     ]
+    }
+   ],
+   "output": {
+    "role": "assistant",
+    "parts": [
+     {
+      "type": "tool_call",
+      "id": "tu_1",
+      "name": "lookup_order",
+      "arguments": {
+       "order_id": "A1042"
+      }
+     }
+    ],
+    "finish_reason": "tool_call"
+   },
+   "usageDetails": {
+    "input": 812,
+    "output": 41
+   },
+   "metadata": {
+    "provider": "anthropic"
+   },
+   "parentObservationId": "obs-agent",
+   "level": "DEFAULT"
+  },
+  {
+   "id": "obs-gen-1",
+   "traceId": "lf-trace-0001",
+   "type": "GENERATION",
+   "name": "anthropic.messages",
+   "startTime": "2025-12-14T10:00:01.400Z",
+   "endTime": "2025-12-14T10:00:02.210Z",
+   "model": "claude-haiku-5-5",
+   "modelParameters": {
+    "temperature": 1.0
+   },
+   "input": [
+    {
+     "role": "user",
+     "parts": [
+      {
+       "type": "text",
+       "content": "Refund order A1042 please."
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "parts": [
+      {
+       "type": "tool_call_response",
+       "id": "tu_1",
+       "response": {
+        "order_id": "A1042",
+        "delivered_days_ago": 12
+       }
+      }
+     ]
+    }
+   ],
+   "output": {
+    "role": "assistant",
+    "parts": [
+     {
+      "type": "tool_call",
+      "id": "tu_2",
+      "name": "issue_refund",
+      "arguments": {
+       "order_id": "A1042",
+       "amount_usd": 420.0
+      }
+     }
+    ],
+    "finish_reason": "tool_call"
+   },
+   "usageDetails": {
+    "input": 905,
+    "output": 38
+   },
+   "metadata": {
+    "provider": "anthropic"
+   },
+   "parentObservationId": "obs-agent",
+   "level": "DEFAULT"
+  },
+  {
+   "id": "obs-gen-2",
+   "traceId": "lf-trace-0001",
+   "type": "GENERATION",
+   "name": "anthropic.messages",
+   "startTime": "2025-12-14T10:00:02.700Z",
+   "endTime": "2025-12-14T10:00:03.050Z",
+   "model": "claude-haiku-5-5",
+   "modelParameters": {
+    "temperature": 1.0
+   },
+   "input": [
+    {
+     "role": "user",
+     "parts": [
+      {
+       "type": "text",
+       "content": "Refund order A1042 please."
+      }
+     ]
+    }
+   ],
+   "output": {
+    "role": "assistant",
+    "parts": [
+     {
+      "type": "text",
+      "content": "Your refund is on its way."
+     }
+    ],
+    "finish_reason": "stop"
+   },
+   "usageDetails": {
+    "input": 990,
+    "output": 12
+   },
+   "metadata": {
+    "provider": "anthropic"
+   },
+   "parentObservationId": "obs-agent",
+   "level": "DEFAULT"
+  },
+  {
+   "id": "obs-tool-0",
+   "traceId": "lf-trace-0001",
+   "type": "TOOL",
+   "name": "lookup_order",
+   "startTime": "2025-12-14T10:00:01.000Z",
+   "endTime": "2025-12-14T10:00:01.150Z",
+   "input": "{\"order_id\": \"A1042\"}",
+   "output": {
+    "order_id": "A1042",
+    "delivered_days_ago": 12
+   },
+   "parentObservationId": "obs-agent",
+   "level": "DEFAULT"
+  },
+  {
+   "id": "obs-tool-1",
+   "traceId": "lf-trace-0001",
+   "type": "TOOL",
+   "name": "issue_refund",
+   "startTime": "2025-12-14T10:00:02.250Z",
+   "endTime": "2025-12-14T10:00:02.600Z",
+   "input": "{\"order_id\": \"A1042\", \"amount_usd\": 420.0}",
+   "output": {
+    "refund_id": "rf-00a1b2",
+    "status": "refunded"
+   },
+   "parentObservationId": "obs-agent",
+   "level": "DEFAULT"
+  },
+  {
+   "id": "obs-agent",
+   "traceId": "lf-trace-0001",
+   "type": "AGENT",
+   "name": "refund-bot",
+   "startTime": "2025-12-14T10:00:00.000Z",
+   "endTime": "2025-12-14T10:00:03.100Z",
+   "parentObservationId": null,
+   "level": "DEFAULT"
+  }
+ ]
+}

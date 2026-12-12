@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kizari"
+dynamic = ["version"]
+description = "Tamper-evident event format, recorder and offline verifier for AI agent runs"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Mizuki Labs, Inc." }]
+keywords = ["ai-agents", "audit", "tamper-evident", "hash-chain", "ed25519", "rfc3161", "evidence"]
+dependencies = ["cryptography>=42", "rfc3161-client>=1.0.6"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security :: Cryptography",
+  "Topic :: Software Development :: Libraries",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://kizari.us"
+Source = "https://github.com/Kizari-AI/kizari"
+Issues = "https://github.com/Kizari-AI/kizari/issues"
+Changelog = "https://github.com/Kizari-AI/kizari/blob/main/python/CHANGELOG.md"
+
+[project.optional-dependencies]
+schema = ["jsonschema>=4.20"]
+dev = ["pytest>=8", "hypothesis>=6.100", "jsonschema>=4.20", "httpx>=0.27", "openai>=1.50", "anthropic>=0.40"]
+
+[project.scripts]
+kizari = "kizari.cli:main"
+
+[tool.hatch.version]
+path = "src/kizari/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kizari"]
+
+[tool.hatch.build.targets.sdist]
+# Explicit list; .gitignore files would drop the synthetic example runs (runs/ is ignored elsewhere).
+ignore-vcs = true
+include = ["src", "tests", "examples", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "pyproject.toml"]
+exclude = ["__pycache__", "*.pyc", ".pytest_cache", ".hypothesis", "*.key"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,117 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "revision id the CRM API returned for the write (synthetic)",
+    "claim_ref": "rev-3",
+    "mapping": "same_system",
+    "observation_refs": [
+      "rev-3"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "record-02-different-value",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "field": "status",
+      "from": "pending",
+      "revision": "rev-3",
+      "to": "active"
+    },
+    "event_hash": "sha256:1b248e42662e6d640034f96084be424b0c07263b236970c6d019beed286e79e0",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "CUS-77",
+    "provenance": {
+      "field": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.field"
+      },
+      "from": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.from"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.record_id"
+      },
+      "revision": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.revision"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.revision"
+      },
+      "to": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.to"
+      }
+    },
+    "run_id": "run_record-cus77",
+    "source_ref": "rev-3",
+    "tenant": "tn_demo"
+  },
+  "comparator": "record/0.1",
+  "contradictions": [
+    {
+      "claim_source": {
+        "event_seq": 3,
+        "run_id": "run_record-cus77"
+      },
+      "claimed": "active",
+      "field": "status",
+      "observed": "rejected",
+      "revision": "rev-3",
+      "sources": [
+        {
+          "export_id": "crm-different",
+          "observed_at": "2026-12-01T10:00:05.000000000Z",
+          "record_id": "h3"
+        }
+      ]
+    }
+  ],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [
+    {
+      "evidence": "unsigned_independent",
+      "export_id": "crm-different",
+      "exported_at": "2026-12-02T06:00:00.000000000Z",
+      "sha256": "sha256:6fa9f867ec2f9caef67e7456dc94a6e8c5321f2e84b857c5ba084399b206920d",
+      "source": "synthetic-crm",
+      "synthetic": true,
+      "version": "1"
+    }
+  ],
+  "family": "record.update",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [],
+  "observed": {
+    "field": "status",
+    "revision": "rev-3",
+    "value": "rejected"
+  },
+  "reason": "different_value_at_revision",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [
+    {
+      "export_id": "crm-different",
+      "observed_at": "2026-12-01T10:00:05.000000000Z",
+      "record_id": "h3"
+    }
+  ],
+  "status": "contradicted"
+}

@@ -1,0 +1,1022 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.1"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "7c3b718f-ab95-47a2-9f8b-0d4efbfbaad1"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "refund-service"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "fixture"
+     },
+     "spans": [
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAI=",
+       "parentSpanId": "AAAAAAAAEAE=",
+       "name": "retrieval kb",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706400050000000",
+       "endTimeUnixNano": "1765706400110000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "retrieval"
+         }
+        },
+        {
+         "key": "gen_ai.retrieval.query.text",
+         "value": {
+          "stringValue": "Refund order A1042 please."
+         }
+        },
+        {
+         "key": "gen_ai.data_source.id",
+         "value": {
+          "stringValue": "kb"
+         }
+        },
+        {
+         "key": "gen_ai.retrieval.documents",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "id",
+                "value": {
+                 "stringValue": "kb-refunds-001"
+                }
+               },
+               {
+                "key": "content",
+                "value": {
+                 "stringValue": "Refunds within 30 days of delivery."
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAM=",
+       "parentSpanId": "AAAAAAAAEAE=",
+       "name": "chat claude-haiku-5-5",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706400120000000",
+       "endTimeUnixNano": "1765706400980123456",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "msg_01A"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "doubleValue": 1.0
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "812"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "41"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "tool_call"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "type",
+                "value": {
+                 "stringValue": "text"
+                }
+               },
+               {
+                "key": "content",
+                "value": {
+                 "stringValue": "You are a refund agent. Follow policy."
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "role",
+                "value": {
+                 "stringValue": "user"
+                }
+               },
+               {
+                "key": "parts",
+                "value": {
+                 "arrayValue": {
+                  "values": [
+                   {
+                    "kvlistValue": {
+                     "values": [
+                      {
+                       "key": "type",
+                       "value": {
+                        "stringValue": "text"
+                       }
+                      },
+                      {
+                       "key": "content",
+                       "value": {
+                        "stringValue": "Refund order A1042 please."
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "role",
+                "value": {
+                 "stringValue": "assistant"
+                }
+               },
+               {
+                "key": "parts",
+                "value": {
+                 "arrayValue": {
+                  "values": [
+                   {
+                    "kvlistValue": {
+                     "values": [
+                      {
+                       "key": "type",
+                       "value": {
+                        "stringValue": "tool_call"
+                       }
+                      },
+                      {
+                       "key": "id",
+                       "value": {
+                        "stringValue": "tu_1"
+                       }
+                      },
+                      {
+                       "key": "name",
+                       "value": {
+                        "stringValue": "lookup_order"
+                       }
+                      },
+                      {
+                       "key": "arguments",
+                       "value": {
+                        "kvlistValue": {
+                         "values": [
+                          {
+                           "key": "order_id",
+                           "value": {
+                            "stringValue": "A1042"
+                           }
+                          }
+                         ]
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               },
+               {
+                "key": "finish_reason",
+                "value": {
+                 "stringValue": "tool_call"
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAQ=",
+       "parentSpanId": "AAAAAAAAEAE=",
+       "name": "execute_tool lookup_order",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706401000000000",
+       "endTimeUnixNano": "1765706401150000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "execute_tool"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "lookup_order"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.id",
+         "value": {
+          "stringValue": "tu_1"
+         }
+        },
+        {
+         "key": "gen_ai.tool.type",
+         "value": {
+          "stringValue": "function"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.arguments",
+         "value": {
+          "kvlistValue": {
+           "values": [
+            {
+             "key": "order_id",
+             "value": {
+              "stringValue": "A1042"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.result",
+         "value": {
+          "kvlistValue": {
+           "values": [
+            {
+             "key": "order_id",
+             "value": {
+              "stringValue": "A1042"
+             }
+            },
+            {
+             "key": "delivered_days_ago",
+             "value": {
+              "intValue": "12"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAU=",
+       "parentSpanId": "AAAAAAAAEAE=",
+       "name": "chat claude-haiku-5-5",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706401400000000",
+       "endTimeUnixNano": "1765706402210000001",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "msg_01B"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "doubleValue": 1.0
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "905"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "38"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "tool_call"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "type",
+                "value": {
+                 "stringValue": "text"
+                }
+               },
+               {
+                "key": "content",
+                "value": {
+                 "stringValue": "You are a refund agent. Follow policy."
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "role",
+                "value": {
+                 "stringValue": "user"
+                }
+               },
+               {
+                "key": "parts",
+                "value": {
+                 "arrayValue": {
+                  "values": [
+                   {
+                    "kvlistValue": {
+                     "values": [
+                      {
+                       "key": "type",
+                       "value": {
+                        "stringValue": "text"
+                       }
+                      },
+                      {
+                       "key": "content",
+                       "value": {
+                        "stringValue": "Refund order A1042 please."
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               }
+              ]
+             }
+            },
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "role",
+                "value": {
+                 "stringValue": "tool"
+                }
+               },
+               {
+                "key": "parts",
+                "value": {
+                 "arrayValue": {
+                  "values": [
+                   {
+                    "kvlistValue": {
+                     "values": [
+                      {
+                       "key": "type",
+                       "value": {
+                        "stringValue": "tool_call_response"
+                       }
+                      },
+                      {
+                       "key": "id",
+                       "value": {
+                        "stringValue": "tu_1"
+                       }
+                      },
+                      {
+                       "key": "response",
+                       "value": {
+                        "kvlistValue": {
+                         "values": [
+                          {
+                           "key": "order_id",
+                           "value": {
+                            "stringValue": "A1042"
+                           }
+                          },
+                          {
+                           "key": "delivered_days_ago",
+                           "value": {
+                            "intValue": "12"
+                           }
+                          }
+                         ]
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "role",
+                "value": {
+                 "stringValue": "assistant"
+                }
+               },
+               {
+                "key": "parts",
+                "value": {
+                 "arrayValue": {
+                  "values": [
+                   {
+                    "kvlistValue": {
+                     "values": [
+                      {
+                       "key": "type",
+                       "value": {
+                        "stringValue": "tool_call"
+                       }
+                      },
+                      {
+                       "key": "id",
+                       "value": {
+                        "stringValue": "tu_2"
+                       }
+                      },
+                      {
+                       "key": "name",
+                       "value": {
+                        "stringValue": "issue_refund"
+                       }
+                      },
+                      {
+                       "key": "arguments",
+                       "value": {
+                        "kvlistValue": {
+                         "values": [
+                          {
+                           "key": "order_id",
+                           "value": {
+                            "stringValue": "A1042"
+                           }
+                          },
+                          {
+                           "key": "amount_usd",
+                           "value": {
+                            "doubleValue": 420.0
+                           }
+                          }
+                         ]
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               },
+               {
+                "key": "finish_reason",
+                "value": {
+                 "stringValue": "tool_call"
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAY=",
+       "parentSpanId": "AAAAAAAAEAE=",
+       "name": "execute_tool issue_refund",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706402250000000",
+       "endTimeUnixNano": "1765706402600000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "execute_tool"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "issue_refund"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.id",
+         "value": {
+          "stringValue": "tu_2"
+         }
+        },
+        {
+         "key": "gen_ai.tool.type",
+         "value": {
+          "stringValue": "function"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.arguments",
+         "value": {
+          "kvlistValue": {
+           "values": [
+            {
+             "key": "order_id",
+             "value": {
+              "stringValue": "A1042"
+             }
+            },
+            {
+             "key": "amount_usd",
+             "value": {
+              "doubleValue": 420.0
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.result",
+         "value": {
+          "kvlistValue": {
+           "values": [
+            {
+             "key": "refund_id",
+             "value": {
+              "stringValue": "rf-00a1b2"
+             }
+            },
+            {
+             "key": "status",
+             "value": {
+              "stringValue": "refunded"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAc=",
+       "parentSpanId": "AAAAAAAAEAE=",
+       "name": "chat claude-haiku-5-5",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706402700000000",
+       "endTimeUnixNano": "1765706403050500000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "msg_01C"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "doubleValue": 1.0
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "990"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "12"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "type",
+                "value": {
+                 "stringValue": "text"
+                }
+               },
+               {
+                "key": "content",
+                "value": {
+                 "stringValue": "You are a refund agent. Follow policy."
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "role",
+                "value": {
+                 "stringValue": "user"
+                }
+               },
+               {
+                "key": "parts",
+                "value": {
+                 "arrayValue": {
+                  "values": [
+                   {
+                    "kvlistValue": {
+                     "values": [
+                      {
+                       "key": "type",
+                       "value": {
+                        "stringValue": "text"
+                       }
+                      },
+                      {
+                       "key": "content",
+                       "value": {
+                        "stringValue": "Refund order A1042 please."
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "kvlistValue": {
+              "values": [
+               {
+                "key": "role",
+                "value": {
+                 "stringValue": "assistant"
+                }
+               },
+               {
+                "key": "parts",
+                "value": {
+                 "arrayValue": {
+                  "values": [
+                   {
+                    "kvlistValue": {
+                     "values": [
+                      {
+                       "key": "type",
+                       "value": {
+                        "stringValue": "text"
+                       }
+                      },
+                      {
+                       "key": "content",
+                       "value": {
+                        "stringValue": "Your refund is on its way."
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  ]
+                 }
+                }
+               },
+               {
+                "key": "finish_reason",
+                "value": {
+                 "stringValue": "stop"
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAg=",
+       "parentSpanId": "AAAAAAAAEAE=",
+       "name": "GET /orders",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706401010000000",
+       "endTimeUnixNano": "1765706401100000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "GET"
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "S/kvNXezTaajzpKdDg5HNg==",
+       "spanId": "AAAAAAAAEAE=",
+       "name": "invoke_agent refund-bot",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1765706400000000000",
+       "endTimeUnixNano": "1765706403100000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "refund-bot"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+  "export": {
+    "account": "acct_northwind",
+    "export_id": "crm-match",
+    "exported_at": "2026-12-02T06:00:00Z",
+    "source": "synthetic-crm",
+    "synthetic": true,
+    "tenant": "tn_demo",
+    "version": "1"
+  },
+  "records": [
+    {
+      "object_ref": "CUS-77",
+      "observed_at": "2026-12-01T09:00:00Z",
+      "record_id": "h2",
+      "ref": "rev-2",
+      "values": {
+        "status": "pending"
+      }
+    },
+    {
+      "object_ref": "CUS-77",
+      "observed_at": "2026-12-01T10:00:05Z",
+      "record_id": "h3",
+      "ref": "rev-3",
+      "values": {
+        "status": "active"
+      }
+    }
+  ]
+}

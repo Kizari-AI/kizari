@@ -1,0 +1,81 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "revision id the CRM API returned for the write (synthetic)",
+    "claim_ref": "rev-3",
+    "mapping": "same_system",
+    "observation_refs": [
+      "rev-3"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "record-03-missing-source",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "field": "status",
+      "from": "pending",
+      "revision": "rev-3",
+      "to": "active"
+    },
+    "event_hash": "sha256:1b248e42662e6d640034f96084be424b0c07263b236970c6d019beed286e79e0",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "CUS-77",
+    "provenance": {
+      "field": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.field"
+      },
+      "from": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.from"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.record_id"
+      },
+      "revision": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.revision"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.revision"
+      },
+      "to": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.to"
+      }
+    },
+    "run_id": "run_record-cus77",
+    "source_ref": "rev-3",
+    "tenant": "tn_demo"
+  },
+  "comparator": "record/0.1",
+  "contradictions": [],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [],
+  "family": "record.update",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [
+    "no export was supplied; the outcome is unknown, not negative"
+  ],
+  "observed": null,
+  "reason": "missing_export",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [],
+  "status": "unknown"
+}

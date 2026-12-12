@@ -1,0 +1,102 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "processor id the refund API returned for rf-0800 (synthetic mapping)",
+    "claim_ref": "rf-0800",
+    "mapping": "cross_system",
+    "observation_refs": [
+      "re_800"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "refund-05-repeated-notification",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "amount_minor": 80000,
+      "currency": "USD",
+      "status": "refunded"
+    },
+    "event_hash": "sha256:b962834422613e3dd8cbbca9041596a20666987e7c2f417c7a68d2e14376c4a3",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "B2210",
+    "provenance": {
+      "amount": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.amount_usd"
+      },
+      "currency": {
+        "evidence": "case_file",
+        "from": "case_file"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.order_id"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.refund_id"
+      },
+      "status": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.status"
+      }
+    },
+    "run_id": "run_refund-b2210",
+    "source_ref": "rf-0800",
+    "tenant": "tn_demo"
+  },
+  "comparator": "money/0.1",
+  "contradictions": [],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [
+    {
+      "evidence": "unsigned_independent",
+      "export_id": "exp-repeated",
+      "exported_at": "2026-12-02T06:00:00.000000000Z",
+      "sha256": "sha256:fe73b59297d8e3339c6047565c865c64bb15bd90f7e7b3ef0a6b3e39c9c5ea39",
+      "source": "synthetic-processor",
+      "synthetic": true,
+      "version": "1"
+    }
+  ],
+  "family": "money.refund",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [
+    "the final state was delivered 2 times for one transaction reference; counted as one transaction",
+    "the processor reports success; receipt by the customer's bank is not verified"
+  ],
+  "observed": {
+    "amount_minor": 80000,
+    "currency": "USD",
+    "records_for_reference": 2,
+    "status": "succeeded",
+    "transactions": 1
+  },
+  "reason": "observed_success",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [
+    {
+      "export_id": "exp-repeated",
+      "observed_at": "2026-12-01T10:05:00.000000000Z",
+      "record_id": "evt_1"
+    },
+    {
+      "export_id": "exp-repeated",
+      "observed_at": "2026-12-01T10:05:00.000000000Z",
+      "record_id": "evt_1b"
+    }
+  ],
+  "status": "confirmed"
+}

@@ -1,0 +1,43 @@
+{
+  "action": {
+    "event": "tool.result",
+    "fields": {
+      "amount": "result.amount_usd",
+      "currency": {
+        "const": "USD"
+      },
+      "grant_ref": "result.approval_id",
+      "object_ref": "result.order_id",
+      "transaction_ref": "result.refund_id"
+    },
+    "match": {
+      "result.status": "refunded",
+      "tool": "issue_refund"
+    },
+    "name": "refund"
+  },
+  "grant_decision": {
+    "event": "approval.decision",
+    "fields": {
+      "decision": "decision",
+      "grant_id": "request_id"
+    }
+  },
+  "grant_request": {
+    "event": "approval.request",
+    "fields": {
+      "action": "action",
+      "amount": "details.amount_usd",
+      "currency": {
+        "const": "USD"
+      },
+      "expires_at": "details.expires_at",
+      "grant_id": "request_id",
+      "max_uses": "details.max_uses",
+      "object_ref": "details.order_id"
+    }
+  },
+  "requires_grant": {
+    "amount_over": 500.0
+  }
+}

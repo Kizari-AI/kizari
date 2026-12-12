@@ -1,0 +1,34 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "revision id the CRM API returned for the write (synthetic)",
+    "claim_ref": "rev-3",
+    "observation_refs": [
+      "rev-3"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "record-06-wrong-tenant",
+  "claim": {
+    "account": "acct_northwind",
+    "event_seq": 3,
+    "fields": {
+      "field": "result.field",
+      "from": "result.from",
+      "object_ref": "result.record_id",
+      "revision": "result.revision",
+      "source_ref": "result.revision",
+      "to": "result.to"
+    },
+    "key": "../runs/fixture-key.txt",
+    "run": "../runs/record-cus77",
+    "tenant": "tn_demo"
+  },
+  "cutoff": "2026-12-02T00:00:00Z",
+  "exports": [
+    "../exports/crm-other-tenant.json"
+  ],
+  "family": "record.update",
+  "note": "the same record id exported for another tenant",
+  "synthetic": true
+}

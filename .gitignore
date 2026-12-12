@@ -1,0 +1,15 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.hypothesis/
+.venv/
+dist/
+build/
+node_modules/
+runs/
+*.key
+.env
+
+# Synthetic fixture runs for the examples are source (disposable test key)
+!python/examples/reconcile/runs/
+!python/examples/authority/runs/

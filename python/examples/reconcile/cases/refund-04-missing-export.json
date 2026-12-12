@@ -1,0 +1,34 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "processor id the refund API returned for rf-0800 (synthetic mapping)",
+    "claim_ref": "rf-0800",
+    "mapping": "cross_system",
+    "observation_refs": [
+      "re_800"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "refund-04-missing-export",
+  "claim": {
+    "account": "acct_northwind",
+    "event_seq": 3,
+    "fields": {
+      "amount": "result.amount_usd",
+      "currency": {
+        "const": "USD"
+      },
+      "object_ref": "result.order_id",
+      "source_ref": "result.refund_id",
+      "status": "result.status"
+    },
+    "key": "../runs/fixture-key.txt",
+    "run": "../runs/refund-b2210",
+    "tenant": "tn_demo"
+  },
+  "cutoff": "2026-12-02T00:00:00Z",
+  "exports": [],
+  "family": "money.refund",
+  "note": "no export supplied",
+  "synthetic": true
+}

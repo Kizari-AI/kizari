@@ -1,0 +1,435 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kizari.us/schema/event/0.1.json",
+  "title": "Kizari event envelope, version 0.1",
+  "description": "One event in a Kizari run. Events form a hash chain by prev_hash and are signed with Ed25519 over the canonical JSON of the envelope without sig. Payloads are stored separately and referenced by hash; their schemas are under $defs.payloads.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "event_id",
+    "run_id",
+    "parent_id",
+    "seq",
+    "ts",
+    "type",
+    "actor",
+    "payload_hash",
+    "payload_ref",
+    "prev_hash",
+    "key_id",
+    "sig"
+  ],
+  "properties": {
+    "v": {
+      "const": "0.1"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "ULID, unique within the run"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parent_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "event_id of an earlier event this one answers, for example the tool.call of a tool.result"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "position in the run, starting at 0, no gaps"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "type": {
+      "anyOf": [
+        {
+          "enum": [
+            "run.start",
+            "run.end",
+            "config.snapshot",
+            "model.request",
+            "model.response",
+            "tool.call",
+            "tool.result",
+            "retrieval.result",
+            "memory.read",
+            "memory.write",
+            "approval.request",
+            "approval.decision",
+            "nondeterminism",
+            "gap"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^x\\..+"
+        }
+      ]
+    },
+    "actor": {
+      "type": "string",
+      "minLength": 1,
+      "description": "who produced the event, for example agent:refund-bot@v3.2, tool:refund.create, human:approver, import:langsmith"
+    },
+    "payload_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "payload_ref": {
+      "type": "string",
+      "pattern": "^blob://sha256:[0-9a-f]{64}$"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "key_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sig": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^ed25519:[A-Za-z0-9_-]+$"
+    }
+  },
+  "$defs": {
+    "payloads": {
+      "run.start": {
+        "type": "object",
+        "required": [
+          "agent_id"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_version": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "sdk",
+              "gateway",
+              "import"
+            ]
+          },
+          "public_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "run.end": {
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "config.snapshot": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "system_prompt": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          },
+          "tools": {
+            "type": "array"
+          },
+          "policies": {
+            "type": "array"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "model.request": {
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "messages"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "array"
+          },
+          "params": {
+            "type": "object"
+          },
+          "tools": {
+            "type": "array"
+          }
+        },
+        "additionalProperties": true
+      },
+      "model.response": {
+        "type": "object",
+        "required": [
+          "provider",
+          "model"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "response": {},
+          "usage": {
+            "type": "object"
+          },
+          "provider_request_id": {
+            "type": "string"
+          },
+          "stop_reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "tool.call": {
+        "type": "object",
+        "required": [
+          "tool",
+          "args"
+        ],
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "args": {},
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "tool.result": {
+        "type": "object",
+        "required": [
+          "tool"
+        ],
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "result": {},
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latency_ms": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": true
+      },
+      "retrieval.result": {
+        "type": "object",
+        "required": [
+          "query",
+          "documents"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "memory.read": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "store": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {}
+        },
+        "additionalProperties": true
+      },
+      "memory.write": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "store": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {}
+        },
+        "additionalProperties": true
+      },
+      "approval.request": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "details": {},
+          "approver": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "approval.decision": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "enum": [
+              "approved",
+              "rejected"
+            ]
+          },
+          "approver": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "nondeterminism": {
+        "type": "object",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "clock",
+              "random",
+              "id",
+              "other"
+            ]
+          },
+          "value": {},
+          "source": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "gap": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "missing_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}
