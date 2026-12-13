@@ -86,14 +86,21 @@ class RecordedMCPSession:
         return await self._kz_session.__aexit__(*exc)
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None, *args: Any, **kwargs: Any) -> Any:
-        run = target_run(self._kz_run)
-        # Health and fail-closed rules come from the recorder that owns the run being written to;
-        # outside a run, from the process default.
-        rec = run.recorder if run is not None else get_recorder()
+        pinned = self._kz_run
+        run = target_run(pinned)
+        # Health and fail-closed rules come from the recorder that owns the pinned or current run,
+        # even after a pinned run has ended; outside a run, from the process default.
+        if pinned is not None:
+            rec = pinned.recorder
+        else:
+            rec = run.recorder if run is not None else get_recorder()
         if rec is not None:
             if self._kz_fail_closed and not rec.healthy:
                 raise RecorderUnavailable(f"kizari capture is down; {name} is fail-closed")
             rec.check_tool(name)
+            # A strict call pinned to a run that has ended could not be recorded at all.
+            if pinned is not None and pinned.closed and (self._kz_fail_closed or name in rec.fail_closed_tools):
+                raise RecorderUnavailable(f"kizari run {pinned.run_id} has ended; {name} is fail-closed")
         if run is None:
             return await self._kz_session.call_tool(name, arguments, *args, **kwargs)
 

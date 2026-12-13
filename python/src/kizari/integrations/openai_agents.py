@@ -57,6 +57,7 @@ is off, spans hold no inputs or outputs and the events say so.
 
 from __future__ import annotations
 
+import re
 import threading
 from typing import Any
 
@@ -93,13 +94,18 @@ def _span_error(span: Any) -> str | None:
     return f"{message}: {data}" if data else str(message)
 
 
+_REJECTION = re.compile(r"Tool execution for \S+ was manually rejected by user\.")
+
+
 def _rejected(span: Any) -> bool:
-    """The SDK marks a call rejected at approval with this error; the tool did not run."""
+    """The SDK marks a call rejected at approval with exactly this error; the tool did not run.
+
+    Anything else, including a tool's own error that mentions a rejection, leaves execution status unknown.
+    """
     err = getattr(span, "error", None)
     data = err.get("data") if isinstance(err, dict) else getattr(err, "data", None)
-    text = str(data.get("error", "")) if isinstance(data, dict) else ""
-    message = err.get("message") if isinstance(err, dict) else getattr(err, "message", "")
-    return "manually rejected" in text or message == "Tool execution rejected"
+    text = data.get("error") if isinstance(data, dict) else None
+    return isinstance(text, str) and _REJECTION.fullmatch(text) is not None
 
 
 class KizariTracingProcessor(_Base):  # type: ignore[misc,valid-type]

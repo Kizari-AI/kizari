@@ -459,8 +459,15 @@ def test_agents_rejected_span_marker():
             self.error = error
 
     assert _rejected(Span({"message": "No.", "data": {"error": "Tool execution for c1 was manually rejected by user."}}))
-    assert _rejected(Span({"message": "Tool execution rejected", "data": None}))
+    # Sensitive data off: the message is redacted but the SDK's data keeps the full marker.
+    assert _rejected(Span({"message": "Tool execution rejected",
+                           "data": {"tool_name": "t", "error": "Tool execution for c1 was manually rejected by user."}}))
     assert not _rejected(Span({"message": "Error running tool", "data": {"error": "timeout"}}))
+    # A tool's own error that mentions a rejection, or a message alone, leaves execution status unknown
+    # (review of PR 54 at b049a71).
+    assert not _rejected(Span({"message": "Error running tool",
+                               "data": {"error": "Error: bank manually rejected this refund"}}))
+    assert not _rejected(Span({"message": "Tool execution rejected", "data": None}))
     assert not _rejected(Span(None))
 
 
@@ -698,3 +705,129 @@ def test_claude_permission_callback_runs_once_when_capture_fails(rec, monkeypatc
             return await can_use_tool("refund", {}, ToolPermissionContext(tool_use_id="tu"))
 
     assert asyncio.run(go()).behavior == "deny" and calls == ["refund"]
+
+
+# ---------------------------------------------------------------- review fixes (PR 54, Codex at b049a71)
+
+
+def test_mcp_pinned_run_that_ended_keeps_fail_closed_rules(no_default):
+    from kizari.integrations.mcp_client import record_mcp
+    from kizari.recorder import RecorderUnavailable
+
+    down = _standalone(healthy=False, fail_closed_tools={"refund"})
+    up = _standalone(healthy=True, fail_closed_tools={"refund"})
+    client = CountingSession()
+    try:
+        r1 = down.start_run()
+        strict = record_mcp(client, run=r1, fail_closed=True)
+        with pytest.raises(RecorderUnavailable):
+            asyncio.run(strict.call_tool("lookup", {}))
+        r1.end()
+        with pytest.raises(RecorderUnavailable):
+            asyncio.run(strict.call_tool("lookup", {}))
+        with pytest.raises(RecorderUnavailable):
+            asyncio.run(record_mcp(client, run=r1).call_tool("refund", {}))
+        assert client.calls == []
+        # Healthy recorder, ended pinned run: strict calls cannot be recorded, so they are refused...
+        r2 = up.start_run()
+        r2.end()
+        with pytest.raises(RecorderUnavailable, match="has ended"):
+            asyncio.run(record_mcp(client, run=r2, fail_closed=True).call_tool("lookup", {}))
+        with pytest.raises(RecorderUnavailable, match="has ended"):
+            asyncio.run(record_mcp(client, run=r2).call_tool("refund", {}))
+        # ... and an ordinary tool stays fail-open.
+        asyncio.run(record_mcp(client, run=r2).call_tool("lookup", {}))
+        assert client.calls == ["lookup"]
+    finally:
+        down.shutdown()
+        up.shutdown()
+
+
+@needs_claude
+def test_claude_shared_hooks_keep_runs_and_sessions_apart(rec):
+    from kizari.integrations.claude_agent_sdk import KizariHooks
+
+    kz = KizariHooks()
+
+    def pre(sess):
+        return {**_pre("Bash", {"command": "ls"}, "toolu_1"), "session_id": sess}
+
+    def post(sess):
+        return {**pre(sess), "hook_event_name": "PostToolUse", "tool_response": "ok"}
+
+    async def go():
+        a_pre, b_pre, a_post = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        ids = {}
+
+        async def run_a():
+            with kizari.run(subject="A") as run:
+                ids["A"] = run.run_id
+                await kz.pre_tool_use(pre("sess-A"), "toolu_1", None)
+                a_pre.set()
+                await b_pre.wait()
+                await kz.post_tool_use(post("sess-A"), "toolu_1", None)
+                a_post.set()
+
+        async def run_b():
+            with kizari.run(subject="B") as run:
+                ids["B"] = run.run_id
+                await a_pre.wait()
+                await kz.pre_tool_use(pre("sess-B"), "toolu_1", None)
+                b_pre.set()
+                await a_post.wait()
+                await kz.post_tool_use(post("sess-B"), "toolu_1", None)
+
+        await asyncio.gather(run_a(), run_b())
+        return ids
+
+    ids = asyncio.run(go())
+    for run_id in ids.values():
+        evs = events_of(rec, run_id)  # each run verifies on its own: no dangling parent
+        (call, _), = of_type(evs, "tool.call")
+        (res, payload), = of_type(evs, "tool.result")
+        assert res["parent_id"] == call["event_id"]
+        assert "call_not_recorded" not in payload
+
+
+@pytest.mark.parametrize("field,fields", [("password", None), ("iban", ["iban"])])
+def test_agents_arguments_keep_structure_numbers_and_redaction(field, fields):
+    """Review of PR 54 at e678a04: inexact decimals become {"$number": text}; redaction still applies."""
+    from types import SimpleNamespace
+
+    from kizari.integrations.openai_agents import KizariTracingProcessor, approve
+    from kizari.recorder import Recorder
+    from kizari.recorder.redact import Redactor
+
+    redactor = Redactor() if fields is None else Redactor(fields=fields)
+    r = Recorder("redacting-bot", signer=SIGNER, sink=MemorySink(), flush_interval=0.02, redactor=redactor)
+    inputs = ['{"amount":0.10000000000000001}', '{"amount":0.1}', '{"amount":1000000000000000128.0}',
+              '{"amount":1.00}', '{"order_id":9007199254740993}',
+              f'{{"amount":0.12345678901234567890,"{field}":"synthetic-test",'
+              f'"nested":{{"{field}":"synthetic-test-2","rate":1e400}}}}']
+    try:
+        proc = KizariTracingProcessor(r)
+        state, item = StubState(), StubItem()
+        with r.run() as run:
+            for i, text in enumerate(inputs):
+                data = SimpleNamespace(type="function", name="refund", input=text, output="ok", mcp_data=None)
+                proc.on_span_end(SimpleNamespace(trace_id="t", span_id=f"s{i}", parent_id="p", error=None,
+                                                 started_at=None, ended_at=None, span_data=data))
+                item.raw_item = {"call_id": f"c{i}", "name": "refund", "arguments": text}
+                approve(state, item, approver="human:a")
+        assert r.flush(10)
+        evs = r.sink.runs[run.run_id]
+        assert verify_run(evs, keys=[SIGNER.public_key], payloads=r.sink.blobs).ok
+        raw = {t: [r.sink.blobs[e["payload_hash"]].decode() for e in evs if e["type"] == t]
+               for t in ("tool.call", "approval.request")}
+        expected = ['{"amount":{"$number":"0.10000000000000001"}}', '{"amount":0.1}',
+                    '{"amount":{"$number":"1000000000000000128.0"}}', '{"amount":1.0}', '{"order_id":9007199254740993}']
+        for i, want in enumerate(expected):
+            assert f'"args":{want}' in raw["tool.call"][i], raw["tool.call"][i]
+            assert f'"arguments":{want}' in raw["approval.request"][i], raw["approval.request"][i]
+        for text in (raw["tool.call"][5], raw["approval.request"][5]):
+            assert "synthetic-test" not in text
+            assert text.count(f'"{field}":{{"$redacted":"sha256:') == 2, text
+            assert '"amount":{"$number":"0.12345678901234567890"}' in text
+            assert '"rate":{"$number":"1e400"}' in text
+    finally:
+        r.shutdown()

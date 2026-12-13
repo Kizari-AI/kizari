@@ -12,6 +12,10 @@ same fail-open rule as the rest of the recorder.
   helpers for the OpenAI Agents SDK (``pip install 'kizari[openai-agents]'``).
 * ``kizari.integrations.claude_agent_sdk``: hooks and a permission wrapper
   for the Claude Agent SDK (``pip install 'kizari[claude-agent-sdk]'``).
+* ``kizari.integrations.langgraph``: a LangChain callback handler and
+  interrupt approval helpers for LangGraph (``pip install 'kizari[langgraph]'``).
+* ``kizari.integrations.otel``: a span processor that records OpenTelemetry
+  GenAI spans as they end (``pip install 'kizari[otel]'``).
 
 What these record is the agent runtime's own account of what it did. It is
 evidence of what the agent attempted and what its tools reported, never an

@@ -34,6 +34,7 @@ fires is used.
 from __future__ import annotations
 
 import threading
+import weakref
 from typing import Any, Awaitable, Callable
 
 from ..recorder.core import Run
@@ -55,7 +56,9 @@ class KizariHooks:
     def __init__(self, run: Run | None = None):
         self._run = run
         self._lock = threading.Lock()
-        self._calls: dict[str, str] = {}  # tool_use_id -> event_id of its tool.call
+        # Per run, (session_id, tool_use_id) -> event_id of its tool.call. Weak, so an ended run's
+        # unmatched calls go with it; a shared instance never links one run's result to another's call.
+        self._calls: weakref.WeakKeyDictionary[Run, dict[tuple[str, str], str]] = weakref.WeakKeyDictionary()
 
     # ------------------------------------------------------------ hooks
     def hooks(self, matcher: str | None = None) -> dict[str, list[Any]]:
@@ -78,7 +81,7 @@ class KizariHooks:
                                                     "call_id": tid, "source": SOURCE, **_context(input_data)})
                 if event_id and tid:
                     with self._lock:
-                        self._calls[tid] = event_id
+                        self._calls.setdefault(run, {})[_key(input_data, tid)] = event_id
         except Exception as exc:  # never break the agent over capture
             log.warning("kizari: PreToolUse not recorded: %s", exc)
         return {}
@@ -102,7 +105,8 @@ class KizariHooks:
             tid = input_data.get("tool_use_id") or tool_use_id or ""
             name = input_data.get("tool_name", "unknown")
             with self._lock:
-                parent = self._calls.pop(tid, None)
+                pending = self._calls.get(run)
+                parent = pending.pop(_key(input_data, tid), None) if pending is not None and tid else None
             payload = {"tool": name, "call_id": tid, "result": result, "error": error, "source": SOURCE,
                        **_context(input_data)}
             if parent is None:
@@ -148,6 +152,10 @@ class KizariHooks:
             return result
 
         return recorded
+
+
+def _key(input_data: Any, tool_use_id: str) -> tuple[str, str]:
+    return (str(input_data.get("session_id") or "") if isinstance(input_data, dict) else "", tool_use_id)
 
 
 def _decision(result: Any, approver: str, request_id: str) -> dict[str, Any] | None:

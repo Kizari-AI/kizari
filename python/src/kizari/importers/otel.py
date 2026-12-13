@@ -90,25 +90,25 @@ def _iter_spans(doc: dict):
                 yield resource, span
 
 
-def _legacy_messages(attrs: dict, prefix: str) -> list[dict]:
+def _legacy_messages(attrs: dict, prefix: str, parse=maybe_json) -> list[dict]:
     """gen_ai.prompt.0.role / gen_ai.prompt.0.content style attributes."""
     rows: dict[int, dict] = defaultdict(dict)
     for k, v in attrs.items():
         if k.startswith(prefix + "."):
             parts = k[len(prefix) + 1:].split(".", 1)
             if parts[0].isdigit() and len(parts) == 2:
-                rows[int(parts[0])][parts[1]] = maybe_json(v)
+                rows[int(parts[0])][parts[1]] = parse(v)
     return [rows[i] for i in sorted(rows)]
 
 
-def _event_messages(span: dict) -> tuple[list[dict], list[dict]]:
+def _event_messages(span: dict, parse=maybe_json) -> tuple[list[dict], list[dict]]:
     inputs, outputs = [], []
     for ev in span.get("events") or []:
         name = ev.get("name", "")
         a = _attrs(ev.get("attributes"))
-        body = maybe_json(a.get("gen_ai.event.content") or a.get("content") or a.get("body"))
+        body = parse(a.get("gen_ai.event.content") or a.get("content") or a.get("body"))
         msg = {"role": name.split(".")[1] if name.count(".") >= 2 else name, "content": body, **{
-            k: maybe_json(v) for k, v in a.items() if k not in ("gen_ai.event.content", "content", "body")}}
+            k: parse(v) for k, v in a.items() if k not in ("gen_ai.event.content", "content", "body")}}
         if name in ("gen_ai.system.message", "gen_ai.user.message", "gen_ai.assistant.message",
                     "gen_ai.tool.message", "gen_ai.content.prompt"):
             inputs.append(msg)
@@ -117,14 +117,49 @@ def _event_messages(span: dict) -> tuple[list[dict], list[dict]]:
     return inputs, outputs
 
 
-def _span_draft(draft: RunDraft, resource: dict, span: dict) -> None:
+STRUCTURED_ERROR = "error (structured content, see error_structured)"
+
+
+def _text(payload: dict, name: str, value: Any, parse) -> None:
+    """Set a field the schema types as text. JSON object or array text goes whole under
+    ``<name>_structured`` instead, where field redaction reaches it, and the text field is left empty."""
+    parsed = parse(value)
+    if parsed is None or isinstance(parsed, str):
+        payload[name] = parsed or ""
+    else:
+        payload[name] = ""
+        payload[name + "_structured"] = parsed
+
+
+def _failure(payload: dict, error: Any, parse) -> None:
+    """Name a failed span on an event that has no error field of its own; a successful span adds nothing."""
+    if error is None:
+        return
+    parsed = parse(error)
+    if isinstance(parsed, str):
+        payload["error"] = parsed
+    else:
+        payload["error"] = STRUCTURED_ERROR
+        payload["error_structured"] = parsed
+
+
+def _span_draft(draft: Any, resource: dict, span: dict, *, origin: str = "import",
+                request_actor: str | None = f"import:{SOURCE}", parse=maybe_json) -> None:
+    """Map one span to events on ``draft``.
+
+    The live span processor (``kizari.integrations.otel``) uses the same mapping with its own
+    ``draft``, payload key (``origin``), actor and JSON text parser, so an imported trace and a
+    live one are read by the same rules.
+    """
     a = _attrs(span.get("attributes"))
     op = a.get("gen_ai.operation.name")
     span_id = _hex_id(span.get("spanId") or span.get("span_id")) or ""
     start = iso_from_unix_nanos(span.get("startTimeUnixNano") or span.get("start_time_unix_nano") or 0)
     end = iso_from_unix_nanos(span.get("endTimeUnixNano") or span.get("end_time_unix_nano") or 0)
     status = span.get("status") or {}
-    error = a.get("error.type") or (status.get("message") if status.get("code") in (2, "STATUS_CODE_ERROR") else None)
+    # A span marked as failed is an error even when it gives no type and no message.
+    failed = status.get("code") in (2, "STATUS_CODE_ERROR")
+    error = a.get("error.type") or ((status.get("message") or "error") if failed else None)
     src = {"source": SOURCE, "span_id": span_id, "parent_span_id": _hex_id(span.get("parentSpanId")),
            "span_name": span.get("name"), "start": start, "end": end}
 
@@ -133,64 +168,69 @@ def _span_draft(draft: RunDraft, resource: dict, span: dict) -> None:
         op = "chat"
 
     if op in MODEL_OPS:
-        messages = maybe_json(a.get("gen_ai.input.messages"))
-        output = maybe_json(a.get("gen_ai.output.messages"))
-        ev_in, ev_out = _event_messages(span)
+        messages = parse(a.get("gen_ai.input.messages"))
+        output = parse(a.get("gen_ai.output.messages"))
+        ev_in, ev_out = _event_messages(span, parse)
         if messages is None:
-            messages = _legacy_messages(a, "gen_ai.prompt") or ev_in or None
+            messages = _legacy_messages(a, "gen_ai.prompt", parse) or ev_in or None
         if output is None:
-            output = _legacy_messages(a, "gen_ai.completion") or ev_out or None
-        captured = messages is not None or output is not None
-        if not captured:
+            output = _legacy_messages(a, "gen_ai.completion", parse) or ev_out or None
+        # Each side says for itself whether its content was there: one side present does not vouch for the other.
+        asked, answered = messages is not None, output is not None
+        if not (asked or answered):
             draft.content_missing.add("model.request.messages")
-        system = maybe_json(a.get("gen_ai.system_instructions"))
-        params = {k[len("gen_ai.request."):]: v for k, v in a.items()
+        system = parse(a.get("gen_ai.system_instructions"))
+        params = {k[len("gen_ai.request."):]: parse(v) for k, v in a.items()
                   if k.startswith("gen_ai.request.") and k != "gen_ai.request.model"}
         model = a.get("gen_ai.request.model") or a.get("gen_ai.response.model") or "unknown"
         req = {"provider": provider, "model": model, "messages": messages if messages is not None else [],
-               "params": params, "content_captured": captured, "import": src}
+               "params": params, "content_captured": asked, origin: src}
         if system is not None:
             req["system"] = system
-        tools = maybe_json(a.get("gen_ai.tool.definitions"))
+        tools = parse(a.get("gen_ai.tool.definitions"))
         if tools is not None:
             req["tools"] = tools
-        draft.add(start, "model.request", req, actor=f"import:{SOURCE}", key=f"{span_id}:req")
+        draft.add(start, "model.request", req, actor=request_actor, key=f"{span_id}:req")
         usage = {k[len("gen_ai.usage."):]: v for k, v in a.items() if k.startswith("gen_ai.usage.")}
         finish = a.get("gen_ai.response.finish_reasons")
         resp = {"provider": provider, "model": a.get("gen_ai.response.model") or model,
                 "response": output, "usage": usage, "provider_request_id": a.get("gen_ai.response.id") or "",
                 "stop_reason": ",".join(finish) if isinstance(finish, list) else (finish or ""),
-                "content_captured": captured, "error": error, "import": src}
+                "content_captured": answered, "error": None, origin: src}
+        if error is not None:
+            _failure(resp, error, parse)
         draft.add(end, "model.response", resp, actor=f"model:{provider}", key=f"{span_id}:resp",
                   parent_key=f"{span_id}:req")
     elif op == "execute_tool":
         name = a.get("gen_ai.tool.name") or span.get("name", "unknown")
-        args = maybe_json(a.get("gen_ai.tool.call.arguments"))
-        result = maybe_json(a.get("gen_ai.tool.call.result"))
+        args = parse(a.get("gen_ai.tool.call.arguments"))
+        result = parse(a.get("gen_ai.tool.call.result"))
         if args is None:
             draft.content_missing.add("tool.call.args")
         call_id = a.get("gen_ai.tool.call.id") or span_id
         draft.add(start, "tool.call", {"tool": name, "args": args, "call_id": call_id,
-                                       "tool_type": a.get("gen_ai.tool.type"), "import": src},
+                                       "tool_type": a.get("gen_ai.tool.type"), origin: src},
                   key=f"{span_id}:call")
-        draft.add(end, "tool.result", {"tool": name, "call_id": call_id, "result": result, "error": error,
-                                       "import": src},
-                  actor=f"tool:{name}", parent_key=f"{span_id}:call")
+        res = {"tool": name, "call_id": call_id, "result": result, "error": None, origin: src}
+        _failure(res, error, parse)
+        draft.add(end, "tool.result", res, actor=f"tool:{name}", parent_key=f"{span_id}:call")
     elif op == "retrieval":
-        docs = maybe_json(a.get("gen_ai.retrieval.documents"))
+        docs = parse(a.get("gen_ai.retrieval.documents"))
         if docs is None:
             draft.content_missing.add("retrieval.result.documents")
-        draft.add(end, "retrieval.result", {
-            "query": a.get("gen_ai.retrieval.query.text") or "",
-            "documents": [d if isinstance(d, dict) and "id" in d else {"id": str(i), "content": d}
-                          for i, d in enumerate(docs or [])],
-            "import": src}, actor="retriever:" + (a.get("gen_ai.data_source.id") or "unknown"))
+        found = {"documents": [d if isinstance(d, dict) and "id" in d else {"id": str(i), "content": d}
+                               for i, d in enumerate(docs if isinstance(docs, list) else [])],
+                 origin: src}
+        _text(found, "query", a.get("gen_ai.retrieval.query.text"), parse)
+        _failure(found, error, parse)  # a failed search is not an empty result
+        draft.add(end, "retrieval.result", found, actor="retriever:" + (a.get("gen_ai.data_source.id") or "unknown"))
     elif op in MEMORY_READ_OPS or op in MEMORY_WRITE_OPS:
         kind = "memory.read" if op in MEMORY_READ_OPS else "memory.write"
-        draft.add(end if kind == "memory.read" else start, kind, {
-            "store": a.get("gen_ai.memory.store.id") or "", "key": a.get("gen_ai.memory.record.id")
-            or a.get("gen_ai.memory.query.text") or "", "value": maybe_json(a.get("gen_ai.memory.records")),
-            "operation": op, "import": src})
+        mem = {"store": a.get("gen_ai.memory.store.id") or "", "value": parse(a.get("gen_ai.memory.records")),
+               "operation": op, origin: src}
+        _text(mem, "key", a.get("gen_ai.memory.record.id") or a.get("gen_ai.memory.query.text"), parse)
+        _failure(mem, error, parse)  # a failed write or delete must not read as one that happened
+        draft.add(end if kind == "memory.read" else start, kind, mem)
     elif op == "invoke_agent":
         draft.agent_id = a.get("gen_ai.agent.name") or a.get("gen_ai.agent.id") or draft.agent_id
         if not span.get("parentSpanId"):

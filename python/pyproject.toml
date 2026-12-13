@@ -39,8 +39,10 @@ schema = ["jsonschema>=4.20"]
 mcp = ["mcp>=1.10"]
 openai-agents = ["openai-agents>=0.27"]
 claude-agent-sdk = ["claude-agent-sdk>=0.2"]
+langgraph = ["langgraph>=1.0"]
+otel = ["opentelemetry-sdk>=1.30"]
 dev = ["pytest>=8", "hypothesis>=6.100", "jsonschema>=4.20", "httpx>=0.27", "openai>=1.50", "anthropic>=0.40",
-       "mcp>=2.3", "openai-agents>=0.27", "claude-agent-sdk>=0.2"]
+       "mcp>=2.3", "openai-agents>=0.27", "claude-agent-sdk>=0.2", "langgraph>=1.0", "opentelemetry-sdk>=1.30"]
 
 [project.scripts]
 kizari = "kizari.cli:main"

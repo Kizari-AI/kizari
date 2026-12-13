@@ -121,7 +121,11 @@ def inspect(dist: Path) -> None:
         pkg = json.load(t.extractfile("package/package.json"))
     if pkg["name"] != "@kizari/recorder" or pkg["version"] != jv:
         problems.append(f"npm package is {pkg['name']}@{pkg['version']}")
-    for n in ["package/dist/index.js", "package/dist/index.d.ts", "package/LICENSE", "package/NOTICE",
+    for n in ["package/dist/index.js", "package/dist/index.d.ts", "package/dist/integrations/mcp.js",
+              "package/dist/integrations/openai-agents.js", "package/dist/integrations/claude-agent-sdk.js",
+              "package/dist/integrations/ai-sdk.js", "package/dist/integrations/langgraph.js",
+              "package/dist/integrations/otel.js",
+              "package/LICENSE", "package/NOTICE",
               "package/README.md", "package/CHANGELOG.md", "package/package.json"]:
         if n not in jnames:
             problems.append(f"npm tarball lacks {n}")
@@ -213,6 +217,12 @@ def python_smoke(dist: Path) -> Path:
 
 CONSUMER = r"""
 import { FileSink, LocalSigner, Recorder, verifyRun, MemorySink } from "@kizari/recorder";
+import { recordMcp } from "@kizari/recorder/mcp";
+import { KizariTracingProcessor } from "@kizari/recorder/openai-agents";
+import { KizariHooks } from "@kizari/recorder/claude-agent-sdk";
+import { KizariAiSdk } from "@kizari/recorder/ai-sdk";
+import { KizariLangGraph } from "@kizari/recorder/langgraph";
+import { KizariSpanProcessor } from "@kizari/recorder/otel";
 
 const recorder = new Recorder({
   agentId: "consumer-check", agentVersion: "0.0.1",
@@ -224,6 +234,24 @@ await recorder.run({ trigger: "check", subject: "synthetic-1" }, async (run) => 
   id = run.runId;
   run.snapshotConfig({ model: "example-model", tools: ["orders.lookup"] });
   await run.recordTool("orders.lookup", { order: "A-1001" }, () => ({ status: "delivered" }));
+  // The framework integrations load from their subpaths and write into the same verified run.
+  const mcp = recordMcp({ callTool: async () => ({ content: [{ type: "text", text: "ok" }] }) }, { server: "synthetic" });
+  await mcp.callTool({ name: "orders.refund", arguments: { order: "A-1001", amount: "5.00" } });
+  await new KizariHooks().preToolUse({ tool_name: "orders.lookup", tool_input: {}, tool_use_id: "t1" }, "t1", {});
+  if (typeof new KizariTracingProcessor().onSpanEnd !== "function") process.exit(1);
+  const ai = new KizariAiSdk().callbacks();
+  ai.onToolExecutionStart({ callId: "m1", toolCall: { toolCallId: "t2", toolName: "orders.lookup", input: {} } });
+  ai.onToolExecutionEnd({ callId: "m1", toolExecutionMs: 1, toolCall: { toolCallId: "t2", toolName: "orders.lookup" },
+    toolOutput: { type: "tool-result", output: { status: "delivered" } } });
+  const lg = new KizariLangGraph().handler();
+  lg.handleToolStart({}, '{"order":"A-1001"}', "lc-run-1", undefined, [], { langgraph_node: "tools" }, "orders.lookup", "t3");
+  lg.handleToolEnd({ status: "delivered" }, "lc-run-1");
+  new KizariSpanProcessor().onEnd({
+    name: "execute_tool orders.lookup", spanContext: () => ({ traceId: "0".repeat(31) + "1", spanId: "0".repeat(15) + "1" }),
+    startTime: [1765706400, 0], endTime: [1765706400, 5000000], status: { code: 0 },
+    attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "orders.lookup",
+      "gen_ai.tool.call.arguments": '{"order":"A-1001"}', "gen_ai.tool.call.result": '{"status":"delivered"}' },
+  });
 });
 const signer = LocalSigner.fromKeyFile("./agent.key");
 const mem = new MemorySink();
@@ -237,6 +265,15 @@ console.log(id);
 
 CONSUMER_TS = r"""
 import { Recorder, LocalSigner, type Sink } from "@kizari/recorder";
+import { recordMcp, type McpClientLike } from "@kizari/recorder/mcp";
+import { approve, KizariTracingProcessor } from "@kizari/recorder/openai-agents";
+import { KizariHooks } from "@kizari/recorder/claude-agent-sdk";
+import { KizariAiSdk } from "@kizari/recorder/ai-sdk";
+import { KizariLangGraph } from "@kizari/recorder/langgraph";
+import { KizariSpanProcessor, type OtelSpanLike } from "@kizari/recorder/otel";
+export const otel = (span: OtelSpanLike) => new KizariSpanProcessor({ models: false }).onEnd(span);
+export const integrations = (c: McpClientLike) => [recordMcp(c), new KizariTracingProcessor(), new KizariHooks().hooks(), approve,
+  new KizariAiSdk().callbacks(), new KizariLangGraph().handler()];
 const s: Sink | undefined = undefined;
 export const make = (k: string) => new Recorder({ agentId: "typed", signer: LocalSigner.fromKeyFile(k), sink: s! });
 """

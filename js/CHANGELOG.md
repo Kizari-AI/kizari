@@ -7,5 +7,6 @@ First public release.
 - `Recorder` and `Run` for TypeScript agents: model calls, tools, retrievals, approvals and config snapshots as Kizari events (schema 0.1).
 - `LocalSigner` and `SocketSigner` (for the `kizari keyd` sidecar), `Redactor` with the same markers as the Python recorder.
 - `FileSink` and `MemorySink`; `HttpSink` for the hosted evidence store is early access.
+- Framework integrations, each without a runtime dependency on the framework: `@kizari/recorder/mcp` (MCP clients), `@kizari/recorder/openai-agents` (trace processor and approval helpers), `@kizari/recorder/claude-agent-sdk` (hooks and a permission wrapper), `@kizari/recorder/ai-sdk` (Vercel AI SDK v7 callbacks, approval wrapper and `respond()`) `@kizari/recorder/langgraph` (LangGraph callback handler, `askApproval()` and `respond()` for interrupts) and `@kizari/recorder/otel` (a span processor that records OpenTelemetry GenAI spans as they end).
 - `verifyRun` for runs in memory. Runs written here are byte compatible with the Python package and verify with `kizari verify`.
 - Published as `@kizari/recorder`. Earlier internal builds were named `kizari-npm`; that name holds only a placeholder.

@@ -42,6 +42,14 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run typecheck
+      - name: Framework integrations against the real MCP and OpenAI Agents SDKs, and the Claude Agent SDK types
+        working-directory: js/test-integrations
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npx tsc -p tsconfig.json
+          npm install --no-save --no-audit --no-fund --omit=optional @anthropic-ai/claude-agent-sdk@^0.3
+          npx tsc -p tsconfig.claude.json
 
   dist:
     # Build the archives once from clean sources, then install each outside the checkout.

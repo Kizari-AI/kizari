@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["types/claude-agent-sdk.check.ts"]
+}

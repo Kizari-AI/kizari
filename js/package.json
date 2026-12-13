@@ -13,7 +13,20 @@
   "bugs": {
     "url": "https://github.com/Kizari-AI/kizari/issues"
   },
-  "keywords": ["ai-agents", "audit", "tamper-evident", "hash-chain", "ed25519", "flight-recorder"],
+  "keywords": [
+    "ai-agents",
+    "audit",
+    "tamper-evident",
+    "hash-chain",
+    "ed25519",
+    "flight-recorder",
+    "mcp",
+    "openai-agents",
+    "claude-agent-sdk",
+    "vercel-ai-sdk",
+    "langgraph",
+    "opentelemetry"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -21,9 +34,39 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/integrations/mcp.d.ts",
+      "default": "./dist/integrations/mcp.js"
+    },
+    "./openai-agents": {
+      "types": "./dist/integrations/openai-agents.d.ts",
+      "default": "./dist/integrations/openai-agents.js"
+    },
+    "./claude-agent-sdk": {
+      "types": "./dist/integrations/claude-agent-sdk.d.ts",
+      "default": "./dist/integrations/claude-agent-sdk.js"
+    },
+    "./ai-sdk": {
+      "types": "./dist/integrations/ai-sdk.d.ts",
+      "default": "./dist/integrations/ai-sdk.js"
+    },
+    "./langgraph": {
+      "types": "./dist/integrations/langgraph.d.ts",
+      "default": "./dist/integrations/langgraph.js"
+    },
+    "./otel": {
+      "types": "./dist/integrations/otel.d.ts",
+      "default": "./dist/integrations/otel.js"
     }
   },
-  "files": ["dist", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -36,7 +79,36 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "build": "npm run clean && tsc -p tsconfig.json",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:integrations": "npm --prefix test-integrations test"
+  },
+  "peerDependencies": {
+    "@anthropic-ai/claude-agent-sdk": ">=0.2",
+    "@langchain/langgraph": ">=1",
+    "@modelcontextprotocol/sdk": ">=1.10",
+    "@openai/agents": ">=0.20",
+    "@opentelemetry/sdk-trace-base": ">=1.25",
+    "ai": ">=7"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/claude-agent-sdk": {
+      "optional": true
+    },
+    "@langchain/langgraph": {
+      "optional": true
+    },
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "@openai/agents": {
+      "optional": true
+    },
+    "@opentelemetry/sdk-trace-base": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

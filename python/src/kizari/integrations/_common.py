@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+from decimal import Decimal
 import logging
 from typing import Any
 
@@ -23,11 +25,25 @@ def target_run(explicit: Run | None) -> Run | None:
     return run
 
 
+def _exact_float(token: str) -> Any:
+    """A float when the recorder would write the same number; else the original text in a marker."""
+    value = float(token)
+    # json.dumps writes repr(value); keep the float only if that names the value the text names.
+    if math.isfinite(value) and Decimal(token) == Decimal(repr(value)):
+        return value
+    return {"$number": token}
+
+
 def parse_json(value: Any) -> Any:
-    """Tool arguments often arrive as JSON text; keep the parsed value when it parses."""
+    """Tool arguments often arrive as JSON text; parse them without changing any value.
+
+    The structure is kept so redaction still sees every field. Integers are exact in Python
+    already; a decimal that a float cannot hold exactly (0.10000000000000001, 1e400) becomes
+    ``{"$number": "<the original text>"}``. Text that is not JSON is kept as is.
+    """
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            return json.loads(value, parse_float=_exact_float, parse_constant=lambda t: {"$number": t})
         except ValueError:
             return value
     return value

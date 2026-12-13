@@ -10,7 +10,7 @@ First public release.
 - Anchors (`kizari-anchor/0.1`): RFC 3161 timestamps from public authorities over a Merkle tree of run heads, checked offline against pinned roots.
 - Report verification (`kizari verify-report`).
 - Open checks: harm predicates, authority checks (`authority/0.1`) and reconciliation of claims with independent records (`reconcile/0.1`, finding format `kizari.finding/0.1`).
-- Framework integrations: `kizari.integrations.mcp_client` (MCP client sessions), `kizari.integrations.openai_agents` (trace processor and approval helpers) and `kizari.integrations.claude_agent_sdk` (hooks and a permission wrapper), each behind an optional extra.
+- Framework integrations: `kizari.integrations.mcp_client` (MCP client sessions), `kizari.integrations.openai_agents` (trace processor and approval helpers), `kizari.integrations.claude_agent_sdk` (hooks and a permission wrapper) `kizari.integrations.langgraph` (callback handler, `ask_approval()` and `respond()` for interrupts) and `kizari.integrations.otel` (a span processor that records OpenTelemetry GenAI spans as they end), each behind an optional extra.
 - Trace importers for OpenTelemetry GenAI spans, LangSmith and Langfuse, plus the `kizari.importers` entry point group for other sources.
 - Early access: `kizari login`, `whoami`, `push` and `HttpSink` for the hosted evidence store.
 
