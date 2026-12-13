@@ -113,7 +113,58 @@ Outside a run the wrappers pass calls straight through.
   Signing happens off the agent's critical path, because an event's hash excludes its signature.
 * **Completeness.** `kizari.get_recorder().completeness()` lists which event types this agent has produced and which are missing.
 
-Not yet covered: Bedrock and Gemini wrappers, gateway mode, MCP proxy, the OpenAI and Anthropic `.stream()` helper methods and `with_raw_response` (use `create(stream=True)`).
+Not yet covered: Bedrock and Gemini wrappers, gateway mode, an MCP server-side proxy, the OpenAI and Anthropic `.stream()` helper methods and `with_raw_response` (use `create(stream=True)`).
+
+## Recording agent frameworks
+
+Three integrations record what a framework's tools did without changing the agent's code paths. Install the extra for the one you use. Each records inside `kizari.run()` as above and never allows, denies or rewrites a call.
+
+**MCP client sessions** (`pip install 'kizari[mcp]'`). Wrap the session; every `call_tool` becomes tool.call and tool.result with the server's name and version. A result the server marks `isError` is kept and named in `error`.
+
+```python
+from kizari.integrations.mcp_client import record_mcp
+
+session = record_mcp(session)                 # mcp.ClientSession or mcp.Client
+with kizari.run(trigger="ticket 4411"):
+    await session.call_tool("lookup_order", {"order_id": "A1042"})
+```
+
+**OpenAI Agents SDK** (`pip install 'kizari[openai-agents]'`). A trace processor turns function, response, generation, handoff and guardrail spans into events. Record approvals with `approve()` and `reject()`, which call the `RunState` methods for you.
+
+```python
+from agents import Runner, add_trace_processor
+from kizari.integrations.openai_agents import KizariTracingProcessor, approve
+
+add_trace_processor(KizariTracingProcessor())  # models=False if the client is already kizari.wrap-ped
+with kizari.run(trigger="ticket 4411"):
+    result = await Runner.run(agent, "Close account ACC-1")
+    if result.interruptions:
+        state = result.to_state()
+        approve(state, result.interruptions[0], approver="human:ops@example.com")
+        result = await Runner.run(agent, state)
+```
+
+**Claude Agent SDK** (`pip install 'kizari[claude-agent-sdk]'`). Hooks record tool calls; a wrapper around your `can_use_tool` callback records each permission decision.
+
+```python
+from claude_agent_sdk import ClaudeAgentOptions, query
+from kizari.integrations.claude_agent_sdk import KizariHooks
+
+kz = KizariHooks()
+options = ClaudeAgentOptions(hooks=kz.hooks(),
+                             can_use_tool=kz.permissions(my_policy, approver="policy:refunds"))
+with kizari.run(trigger="ticket 4411"):
+    async for message in query(prompt="Close account ACC-1", options=options):
+        ...
+```
+
+Limits to know:
+
+* These events are the agent runtime's own account: what it attempted, what its tools returned and what the approval callback decided. They are not independent evidence that the action happened; that comes from an export of the system of record (see reconciliation below).
+* `approver` must say who decides. A policy callback is `policy:<name>`; use `human:<id>` only when a person actually answered.
+* The OpenAI Agents SDK fills in a function span during the call, so spans are recorded when they end, with their own start and end times. A span that ends with neither output nor error (a call paused for approval, a tool that returned None, or any call with `trace_include_sensitive_data` off) is recorded as tool.call alone. A call rejected on resume opens no span, so its rejection appears only as the approval.decision written by `reject()`.
+* Use either `kizari.wrap` on the model client or the processor's model events (`models=False` turns them off), not both, or each model call is recorded twice.
+* Claude Agent SDK hooks run on the SDK's own tasks. If the client is created outside `kizari.run()`, pass `KizariHooks(run=run)`.
 
 ## The event format (schema v0.1)
 

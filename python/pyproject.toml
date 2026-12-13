@@ -36,7 +36,11 @@ Changelog = "https://github.com/Kizari-AI/kizari/blob/main/python/CHANGELOG.md"
 
 [project.optional-dependencies]
 schema = ["jsonschema>=4.20"]
-dev = ["pytest>=8", "hypothesis>=6.100", "jsonschema>=4.20", "httpx>=0.27", "openai>=1.50", "anthropic>=0.40"]
+mcp = ["mcp>=1.10"]
+openai-agents = ["openai-agents>=0.27"]
+claude-agent-sdk = ["claude-agent-sdk>=0.2"]
+dev = ["pytest>=8", "hypothesis>=6.100", "jsonschema>=4.20", "httpx>=0.27", "openai>=1.50", "anthropic>=0.40",
+       "mcp>=2.3", "openai-agents>=0.27", "claude-agent-sdk>=0.2"]
 
 [project.scripts]
 kizari = "kizari.cli:main"

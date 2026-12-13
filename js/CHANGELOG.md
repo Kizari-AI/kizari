@@ -1,6 +1,6 @@
 # Changelog: @kizari/recorder (TypeScript)
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-13)
 
 First public release.
 

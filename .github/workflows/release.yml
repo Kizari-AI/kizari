@@ -1,10 +1,14 @@
 name: release
 
 # Publishes kizari to PyPI and @kizari/recorder to npm from a version tag, after the same checks
-# as CI. Both publish jobs run in the "release" environment, which must require a reviewer's
-# approval in the repository settings. No long-lived tokens: PyPI uses trusted publishing (OIDC)
-# and npm uses provenance with trusted publishing. js/package.json keeps "private": true until a
-# release is approved, so `npm publish` refuses until that line is removed in a reviewed change.
+# as CI. Both publish jobs run in the "release" environment, which should require a reviewer's
+# approval in the repository settings. PyPI uses trusted publishing (OIDC). npm uses staged
+# publishing: the job runs `npm stage publish`, and the version goes live only after a
+# maintainer approves the stage on npmjs.com with 2FA. npm only lets a trusted publisher be
+# configured for an existing package, so the very first npm release authenticates with a
+# one-day stage-only granular token in the NPM_TOKEN environment secret; delete that secret and
+# revoke the token right after it, then configure the trusted publisher. See docs/PUBLIC_REPO.md
+# in the source repository.
 
 on:
   push:
@@ -85,13 +89,33 @@ jobs:
     permissions:
       id-token: write
     steps:
+      # No registry-url here: setup-node would write an .npmrc and a placeholder NODE_AUTH_TOKEN
+      # for every later step. The publish step below sets up authentication on its own.
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist
-      - name: Publish the tarball that CI checked
-        run: npm publish dist/js/kizari-recorder-*.tgz --provenance --access public
+      - name: npm 11.15.0 or later, for staged publishing
+        run: |
+          npm install -g npm@11
+          node -e 'const [a,b]=process.argv[1].split(".").map(Number); if (a<11||(a===11&&b<15)) { console.error("npm "+process.argv[1]+" is older than 11.15.0"); process.exit(1) }' "$(npm --version)"
+      # The token is bound in this step only and never written to disk: the temporary npmrc holds
+      # a ${NODE_AUTH_TOKEN} reference. Without NPM_TOKEN, npm uses trusted publishing (OIDC).
+      - name: Stage the tarball that CI checked (a maintainer approves it on npmjs.com)
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          unset NODE_AUTH_TOKEN
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "auth: NPM_TOKEN (first release)"
+            export NODE_AUTH_TOKEN="$NPM_TOKEN"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/kizari-npmrc"
+            printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' > "$NPM_CONFIG_USERCONFIG"
+          else
+            echo "auth: trusted publishing"
+          fi
+          unset NPM_TOKEN
+          npm stage publish dist/js/kizari-recorder-*.tgz --provenance --access public
