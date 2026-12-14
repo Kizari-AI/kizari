@@ -2,9 +2,9 @@
 
 Tamper-evident records of AI agent runs: the event format, the recorder, the hash chain, the offline verifier, evidence bundles, trace importers, and the open checks for authority and reconciliation findings. Licensed under Apache 2.0 by Mizuki Labs, Inc.
 
-Status: 0.1.0, alpha. Formats are versioned (event schema 0.1, bundle formats 0.1 and 0.2, `kizari-anchor/0.1`, `kizari.finding/0.1`); see `CHANGELOG.md` for what changes between releases.
+Status: 0.1.1, alpha. Formats are versioned (event schema 0.1, bundle formats 0.1 and 0.2, `kizari-anchor/0.1`, `kizari.finding/0.1`); see `CHANGELOG.md` for what changes between releases.
 
-What is open and what is hosted: everything in this package runs on your machine with no Kizari account. The only network calls are to public timestamp authorities when you anchor (`kizari anchor`, and `kizari bundle` unless you pass `--no-anchor`). Sending runs to the hosted Kizari evidence store (`kizari login`, `whoami`, `push` and `HttpSink`) is in early access for invited organisations. Replay, report drafting and the Workbench are hosted services and are not part of this package.
+What is open and what is hosted: everything in this package runs on your machine with no Kizari account. The only network calls are to public timestamp authorities when you anchor (`kizari anchor`, and `kizari bundle` unless you pass `--no-anchor`). Sending runs to the hosted Kizari evidence store (`kizari login`, `whoami`, `push` and `HttpSink`) is optional and has a free plan: `kizari login` signs you up in the browser, or go to https://app.kizari.us. The package never contacts Kizari unless you log in or configure `HttpSink`, and it collects no usage data. Replay, report drafting and the Workbench are hosted services and are not part of this package.
 
 ## Record a run in five minutes
 
@@ -311,18 +311,28 @@ It fails if the PDF or the report content changed, if the signature does not ver
 
 `kizari verify-report --bundle` is the full check: it verifies every event in the bundle and recomputes every sealed finding. A browser verification page is planned. It checks less: the report signature, the PDF and the bundle's manifest hash, but not the individual events and not the sealed findings. Use the command line for full bundle verification.
 
-## Sending runs to hosted Kizari (early access)
+## Sending runs to hosted Kizari (free plan)
 
-Recording to files and verifying never need an account. Sending runs to the hosted evidence store is in early access for invited organisations. An owner of your organisation creates an API key in the Kizari Workbench and registers each agent's public signing key there. Then, on the machine that runs the agent:
+Recording to files and verifying never need an account. With a free account at https://app.kizari.us, a run you recorded becomes a timeline your team can open, filter and review in the Kizari Workbench. From the directory of the quick start:
 
 ```
-kizari login --url <ingest address>     # paste the key at the hidden prompt; saved to ~/.config/kizari/credentials.json (0600)
+kizari login --signing-key agent.pub    # opens the browser: sign in or sign up, pick or name your organisation, approve
 kizari whoami                           # organisation, key prefix and role
 kizari push runs/<run-id>               # upload runs recorded to files (safe to repeat)
 kizari logout
 ```
 
-`HttpSink()` with no arguments uses the saved login. `KIZARI_API_KEY` and `KIZARI_INGEST_URL` in the environment take precedence, which suits containers and CI.
+How `kizari login` works:
+
+* The CLI makes the API key on your machine and saves it to `~/.config/kizari/credentials.json` (mode 0600) once it is approved. The link it opens carries only the key's SHA-256, its first characters for display, a name for the machine (your host name unless you pass `--label`) and, with `--signing-key`, the agent's public key. The key itself is never sent to the browser or shown on the page.
+* The terminal and the approval page show the same short code. It is computed from the key's hash, its display prefix and the signing key being registered, so a link with a different signing key shows a different code. With `--signing-key`, both also show that key's id. Approve only a login you started yourself.
+* Only an owner or admin of an organisation can approve. The key is send only: it can send runs to that organisation and ask who it is (`kizari whoami`), and it can read nothing, not even the runs it sent. Revoke it in the Workbench under Settings, API keys. Ingest keys made under Settings, API keys are broader: they can also read the summary and event records (types, times, actors and hashes, never payloads) of a run whose id they know.
+* `--signing-key agent.pub` registers the agent's public signing key in the same step. Hosted Kizari rejects signed events from keys that are not registered, so without it, register the key under Settings, Signing keys before the first push. A key that was revoked for the organisation is refused and nothing is saved: make a new one with `kizari keygen`.
+* `--no-browser` only prints the link, for a machine without a browser: open it anywhere you are signed in. `kizari login --paste --url https://api.kizari.us` (or `--key-stdin`) takes a key made in the Workbench instead, and always needs the ingest address the key belongs to. For another deployment give both `--url` and `--app-url`; with only one of them the command stops before it reads, opens or sends anything.
+
+`HttpSink()` with no arguments uses the saved login. `KIZARI_API_KEY` and `KIZARI_INGEST_URL` in the environment take precedence, which suits containers and CI. The ingest address of hosted Kizari is `https://api.kizari.us`.
+
+After a successful `kizari bundle`, or `kizari verify` of a run directory, the CLI prints one line on stderr that mentions `kizari login`. It appears only in an interactive terminal when no login is saved, never when a bundle is verified, and it makes no network call. `KIZARI_NO_HINTS=1` turns it off.
 
 ## Harm predicates
 

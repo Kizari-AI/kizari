@@ -1,0 +1,33 @@
+{
+  "comment": "Confirmation codes for kizari login. The CLI (kizari.account.login_code) and the Workbench must agree on every entry. Synthetic values only.",
+  "vectors": [
+    {
+      "name": "no signing key",
+      "hash": "7fcbe1f6248082b391c33837bb00f87a9bac410eaf81d5ea865b3d64499d307b",
+      "prefix": "kz_ing_Ab3_",
+      "public_key": "",
+      "code": "E7C9-D62E-3FC5"
+    },
+    {
+      "name": "signing key A",
+      "hash": "7fcbe1f6248082b391c33837bb00f87a9bac410eaf81d5ea865b3d64499d307b",
+      "prefix": "kz_ing_Ab3_",
+      "public_key": "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "708A-17A3-58AD"
+    },
+    {
+      "name": "signing key B",
+      "hash": "7fcbe1f6248082b391c33837bb00f87a9bac410eaf81d5ea865b3d64499d307b",
+      "prefix": "kz_ing_Ab3_",
+      "public_key": "ed25519:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+      "code": "7543-E409-E85B"
+    },
+    {
+      "name": "another prefix",
+      "hash": "7fcbe1f6248082b391c33837bb00f87a9bac410eaf81d5ea865b3d64499d307b",
+      "prefix": "kz_ing_Zz9-",
+      "public_key": "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "9E48-B532-DDF1"
+    }
+  ]
+}

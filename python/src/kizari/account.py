@@ -4,20 +4,29 @@ Recording locally and verifying evidence never need an account. Sending runs
 to the hosted evidence store does: an organisation owner makes an API key in
 the Workbench, then
 
-    kizari login --url https://<ingest address>
+    kizari login --paste --url https://<ingest address>
 
 reads the key from a hidden prompt (or stdin), checks it with the server, and
 saves it to ``~/.config/kizari/credentials.json`` with mode 0600. The
 environment wins over the file: ``KIZARI_API_KEY`` and ``KIZARI_INGEST_URL``.
+
+Plain ``kizari login`` does the same through the browser. The key is made
+here and never leaves this machine: the Workbench is given its sha256 and its
+display prefix, a signed-in owner or admin approves it for one organisation,
+and this process waits until the server accepts the key.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
+import secrets
 import stat
 import sys
+import time
+import urllib.parse
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -28,6 +37,10 @@ from ._version import __version__
 
 USER_AGENT = f"kizari/{__version__}"
 PUSH_BATCH_EVENTS = 500
+DEFAULT_INGEST_URL = "https://api.kizari.us"
+DEFAULT_APP_URL = "https://app.kizari.us"
+LOGIN_POLL_SECONDS = 2.0
+LOGIN_TIMEOUT_SECONDS = 600.0
 
 
 class AccountError(RuntimeError):
@@ -110,6 +123,10 @@ def delete_credentials() -> bool:
     return False
 
 
+class _NotAccepted(AccountError):
+    """The server answered 401 for this key."""
+
+
 def _request(method: str, url: str, api_key: str, body: Any = None, timeout: float = 30.0) -> Any:
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json", "User-Agent": USER_AGENT}
@@ -124,7 +141,7 @@ def _request(method: str, url: str, api_key: str, body: Any = None, timeout: flo
     except urllib.error.HTTPError as e:
         detail = e.read()[:500].decode("utf-8", "replace")
         if e.code == 401:
-            raise AccountError("the server did not accept this API key (wrong, revoked, or for another"
+            raise _NotAccepted("the server did not accept this API key (wrong, revoked, or for another"
                                " Kizari deployment)") from None
         raise AccountError(f"{method} {url} returned {e.code}: {detail}") from None
     except urllib.error.URLError as e:
@@ -178,3 +195,70 @@ def read_key_interactively(stdin: bool) -> str:
     if not key.startswith("kz_"):
         raise AccountError("that does not look like a Kizari API key (they start with kz_)")
     return key
+
+
+@dataclass(frozen=True)
+class LoginRequest:
+    """A key made on this machine, and the link that asks the Workbench to accept it."""
+
+    api_key: str   # stays here
+    link: str      # carries the key's sha256 and display prefix, never the key
+    code: str      # shown here and on the approval page, so the person can compare
+    signing_key_id: str | None = None
+
+
+def login_code(key_hash: str, prefix: str, public_key: str | None = None) -> str:
+    """The code shown in the terminal and on the approval page.
+
+    It covers everything the approval makes permanent: the key's hash, its display prefix and
+    the agent signing key that is registered with it (empty when there is none). The Workbench
+    computes the same value; the shared test vectors are
+    in tests/fixtures/cli_login_codes.json.
+    """
+    material = f"kizari-cli-login/1\n{key_hash}\n{prefix}\n{public_key or ''}"
+    d = hashlib.sha256(material.encode()).hexdigest().upper()
+    return f"{d[:4]}-{d[4:8]}-{d[8:12]}"
+
+
+def read_public_key_file(path: str | Path) -> str:
+    """The text of a public key file such as the one `kizari keygen` prints."""
+    from .crypto import PublicKey
+
+    try:
+        text = Path(path).read_text(encoding="ascii").strip()
+        return PublicKey.from_text(text).to_text()
+    except (OSError, ValueError) as e:
+        raise AccountError(f"{path} is not a public key file (expected one line starting with ed25519:,"
+                           f" as printed by `kizari keygen`): {e}") from None
+
+
+def new_login_request(app_url: str, label: str, public_key: str | None = None) -> LoginRequest:
+    app_url = app_url.rstrip("/")
+    if not app_url.startswith(("https://", "http://127.0.0.1", "http://localhost", "http://[::1]")):
+        raise AccountError("the Workbench address must use https (http only for localhost)")
+    key = "kz_ing_" + secrets.token_urlsafe(32)
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    query = {"h": digest, "p": key[:11], "label": " ".join(label.split())[:60] or "kizari login"}
+    if public_key:
+        query["pk"] = public_key
+    key_id = None
+    if public_key:
+        from .crypto import PublicKey
+
+        key_id = PublicKey.from_text(public_key).key_id
+    return LoginRequest(api_key=key, link=f"{app_url}/cli/login?{urllib.parse.urlencode(query)}",
+                        code=login_code(digest, key[:11], public_key), signing_key_id=key_id)
+
+
+def wait_for_approval(url: str, api_key: str, timeout: float = LOGIN_TIMEOUT_SECONDS) -> dict:
+    """Ask the server who this key is until it is accepted, or give up."""
+    creds = Credentials(url=url.rstrip("/"), api_key=api_key, source="file")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return whoami(creds)
+        except _NotAccepted:
+            if time.monotonic() >= deadline:
+                raise AccountError("the sign-in was not approved in time; nothing was saved."
+                                   " Run `kizari login` again") from None
+        time.sleep(LOGIN_POLL_SECONDS)

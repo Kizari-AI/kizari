@@ -1,6 +1,6 @@
 {
   "name": "@kizari/recorder",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Kizari recorder for TypeScript: signed, hash-chained flight records of AI agent runs that verify offline",
   "license": "Apache-2.0",
   "author": "Mizuki Labs, Inc.",

@@ -9,10 +9,12 @@ authorised, what actually happened and what evidence is missing.
 | `python/` | [`kizari`](https://pypi.org/project/kizari/) on PyPI | Recorder, event schema, hash chain, Ed25519 signing, offline verifier, evidence bundles, anchors, report verification, trace importers, authority checks and reconciliation findings |
 | `js/` | [`@kizari/recorder`](https://www.npmjs.com/package/@kizari/recorder) on npm | Recorder for TypeScript, byte compatible with the Python recorder |
 
-Everything here runs on your own machine without a Kizari account. Sending
-runs to the hosted Kizari evidence store is in early access for invited
-organisations. Replay, report drafting and the Kizari Workbench are hosted
-services and are not in this repository.
+Everything here runs on your own machine without a Kizari account, and the
+packages collect no usage data. Sending runs to the hosted Kizari evidence
+store is optional and has a free plan: run `kizari login`, or sign up at
+https://app.kizari.us, and a recorded run becomes a timeline your team can
+review. Replay, report drafting and the Kizari Workbench are hosted services
+and are not in this repository.
 
 ## Quick start
 

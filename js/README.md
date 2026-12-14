@@ -68,12 +68,15 @@ strings become `[redacted:email:sha256:...]`. The hash is over the original
 value, so a later disclosure can be checked with `checkDisclosure`. Same
 markers as the Python recorder. `run.start` is not redacted.
 
-## Sending runs to hosted Kizari (early access)
+## Sending runs to hosted Kizari (free plan)
 
-`HttpSink` sends runs to the hosted Kizari evidence store. It needs an
-ingest address and an API key from an organisation in the Kizari
-Workbench, which is available to invited organisations only for now.
-Recording to files and verifying never need an account.
+Recording to files and verifying never need an account, and this package
+never contacts Kizari unless you configure `HttpSink`. With a free account
+at https://app.kizari.us, a recorded run becomes a timeline your team can
+open and review in the Kizari Workbench. Sign up, create an organisation,
+make an API key under Settings, API keys, and register the agent's public
+signing key under Settings, Signing keys. `HttpSink` then sends runs to the
+ingest address `https://api.kizari.us` with that key.
 
 ## Recording agent frameworks
 

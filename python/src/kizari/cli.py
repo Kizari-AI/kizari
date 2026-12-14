@@ -467,30 +467,112 @@ def _delegate(module: str, package: str, argv: list[str], prog: str) -> int:
     return mod.main(argv, prog=prog)
 
 
+def _is_zip(path: str) -> bool:
+    import zipfile
+
+    return Path(path).is_file() and zipfile.is_zipfile(path)
+
+
+def _interactive() -> bool:
+    try:
+        return sys.stderr.isatty() and sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _signup_hint() -> None:
+    """One line on stderr after a successful verify or bundle, for a person at a terminal who has no
+    saved login. It reads the environment and the credentials file and makes no network call."""
+    if os.environ.get("KIZARI_NO_HINTS") or os.environ.get("CI") or os.environ.get("KIZARI_API_KEY"):
+        return
+    if not _interactive():
+        return
+    try:
+        from .account import credentials_path
+
+        if credentials_path().exists():
+            return
+    except Exception:  # noqa: BLE001 - a hint must never break a command
+        return
+    print("hint: open this run as a timeline your team can review, on the free plan: `kizari login`"
+          " (https://app.kizari.us). Hide with KIZARI_NO_HINTS=1.", file=sys.stderr)
+
+
 def _creds_or_fail():
     from .account import load_credentials
 
     creds = load_credentials()
     if creds is None:
-        print("not logged in: run `kizari login --url <ingest address>` or set KIZARI_API_KEY", file=sys.stderr)
+        print("not logged in: run `kizari login` or set KIZARI_API_KEY and KIZARI_INGEST_URL", file=sys.stderr)
         return None
     return creds
 
 
-def _cmd_login(args) -> int:
-    from .account import AccountError, Credentials, read_key_interactively, save_credentials, whoami
+def _login_wait(url: str, key: str, timeout: float) -> dict:
+    from .account import wait_for_approval
 
-    try:
-        url = (args.url or os.environ.get("KIZARI_INGEST_URL") or "").rstrip("/")
-        if not url:
-            print("give the ingest address with --url (shown in the Workbench next to your keys)", file=sys.stderr)
+    return wait_for_approval(url, key, timeout=timeout)
+
+
+def _cmd_login(args) -> int:
+    from .account import (DEFAULT_APP_URL, DEFAULT_INGEST_URL, AccountError, Credentials, new_login_request,
+                          read_key_interactively, read_public_key_file, save_credentials, whoami)
+
+    # Where the key goes is never guessed from half a configuration: a key for one deployment
+    # must not be sent to another. Both checks run before anything is read, opened or sent.
+    given_url = (args.url or os.environ.get("KIZARI_INGEST_URL") or "").rstrip("/")
+    given_app = (args.app_url or os.environ.get("KIZARI_APP_URL") or "").rstrip("/")
+    if args.key_stdin or args.paste:
+        if not given_url:
+            print("give the ingest address this key belongs to with --url (shown in the Workbench next to your"
+                  " keys; hosted Kizari is https://api.kizari.us)", file=sys.stderr)
             return 2
-        key = read_key_interactively(args.key_stdin)
-        me = whoami(Credentials(url=url, api_key=key, source="file"))
+    elif given_app not in ("", DEFAULT_APP_URL) and not given_url:
+        print("this Workbench address is not hosted Kizari: also give its ingest address with --url",
+              file=sys.stderr)
+        return 2
+    elif given_url not in ("", DEFAULT_INGEST_URL) and not given_app:
+        print("this ingest address is not hosted Kizari: also give its Workbench address with --app-url,"
+              " or paste a key with --paste", file=sys.stderr)
+        return 2
+    url = given_url or DEFAULT_INGEST_URL
+    try:
+        if args.key_stdin or args.paste:
+            key = read_key_interactively(args.key_stdin)
+            me = whoami(Credentials(url=url, api_key=key, source="file"))
+        else:
+            app_url = given_app or DEFAULT_APP_URL
+            try:
+                public_key = read_public_key_file(args.signing_key) if args.signing_key else None
+            except AccountError as e:
+                print(str(e), file=sys.stderr)
+                return 2
+            import socket
+
+            req = new_login_request(app_url, args.label or socket.gethostname(), public_key)
+            print("To finish, sign in or sign up in your browser and approve this machine:\n")
+            print(f"  {req.link}\n")
+            print(f"Check that the page shows this code: {req.code}")
+            if req.signing_key_id:
+                print(f"It will also register the agent signing key {req.signing_key_id}.")
+            print("The API key was made on this machine and is not in the link. Waiting for approval"
+                  " (Ctrl+C to cancel)...", flush=True)
+            if not args.no_browser:
+                import webbrowser
+
+                try:
+                    webbrowser.open(req.link)
+                except Exception:  # noqa: BLE001 - no browser here; the link is printed above
+                    pass
+            key = req.api_key
+            me = _login_wait(url, key, args.timeout)
         path = save_credentials(url, key)
     except AccountError as e:
         print(f"login failed: {e}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("\nlogin cancelled; nothing was saved", file=sys.stderr)
+        return 130
     print(f"logged in to {me.get('tenant_name') or me.get('tenant_id')} ({me.get('role')} key"
           f" \"{me.get('label')}\"); saved to {path}")
     return 0
@@ -787,16 +869,23 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser("replay", help="replay a recorded run (kizari-replay)", add_help=False)
     if _installed("kizari_report.cli"):
         sub.add_parser("sign", help="sign a report draft (kizari-report)", add_help=False)
-    lg = sub.add_parser("login", help="early access: save a Workbench API key for sending runs to hosted Kizari")
-    lg.add_argument("--url", help="ingest address, for example https://ingest.example (or KIZARI_INGEST_URL)")
-    lg.add_argument("--key-stdin", action="store_true", help="read the key from stdin instead of a hidden prompt")
+    lg = sub.add_parser("login", help="sign in or sign up in the browser to send runs to hosted Kizari (free plan)")
+    lg.add_argument("--url", help="ingest address (default https://api.kizari.us, or KIZARI_INGEST_URL)")
+    lg.add_argument("--app-url", help="Workbench address (default https://app.kizari.us, or KIZARI_APP_URL)")
+    lg.add_argument("--signing-key", metavar="FILE",
+                    help="also register this agent public key file (as printed by `kizari keygen`)")
+    lg.add_argument("--label", help="name for this machine's key in the Workbench (default: the host name)")
+    lg.add_argument("--no-browser", action="store_true", help="print the link without opening a browser")
+    lg.add_argument("--timeout", type=float, default=600.0, help="seconds to wait for approval (default 600)")
+    lg.add_argument("--paste", action="store_true", help="paste a key made in the Workbench at a hidden prompt (needs --url)")
+    lg.add_argument("--key-stdin", action="store_true", help="read a key made in the Workbench from stdin (needs --url)")
     lg.set_defaults(func=_cmd_login)
-    lo = sub.add_parser("logout", help="early access: forget the saved API key")
+    lo = sub.add_parser("logout", help="forget the saved API key")
     lo.set_defaults(func=_cmd_logout)
-    wh = sub.add_parser("whoami", help="early access: show which organisation and key are in use")
+    wh = sub.add_parser("whoami", help="show which organisation and key are in use")
     wh.add_argument("--json", action="store_true")
     wh.set_defaults(func=_cmd_whoami)
-    pu = sub.add_parser("push", help="early access: upload recorded run directories to hosted Kizari")
+    pu = sub.add_parser("push", help="upload recorded run directories to hosted Kizari")
     pu.add_argument("runs", nargs="+", help="run directories (events.jsonl plus blobs/)")
     pu.set_defaults(func=_cmd_push)
     hm = sub.add_parser("harm", help="apply a harm predicate (JSON) to runs; exit 1 if any run is harmful")
@@ -820,7 +909,12 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("out")
     k.set_defaults(func=_cmd_keygen)
     args = p.parse_args(argv)
-    return args.func(args)
+    rc = args.func(args)
+    # After packing a bundle or checking one's own recording. Never after checking a bundle:
+    # that is what a reviewer of someone else's evidence runs.
+    if rc == 0 and (args.func is _cmd_bundle or (args.func is _cmd_verify and not _is_zip(args.run))):
+        _signup_hint()
+    return rc
 
 
 if __name__ == "__main__":

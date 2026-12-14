@@ -80,7 +80,7 @@ class HttpSink:
             url = url or (creds.url if creds else None)
             api_key = api_key or (creds.api_key if creds else None)
             if not url:
-                raise RuntimeError("no ingest address: set KIZARI_INGEST_URL or run `kizari login --url ...`")
+                raise RuntimeError("no ingest address: set KIZARI_INGEST_URL or run `kizari login`")
         self.url = url.rstrip("/") + "/v1/events"
         self.api_key = api_key
         self.timeout = timeout
