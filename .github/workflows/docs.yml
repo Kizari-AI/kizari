@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements-docs.txt
-      - name: Build (strict: a broken link or missing page fails the build)
+      - name: Build in strict mode, so a broken link or missing page fails
         run: mkdocs build --strict
       - name: llms.txt and llms-full.txt
         run: python scripts/build_llms.py site
