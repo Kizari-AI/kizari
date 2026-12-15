@@ -316,6 +316,7 @@ It fails if the PDF or the report content changed, if the signature does not ver
 Recording to files and verifying never need an account. With a free account at https://app.kizari.us, a run you recorded becomes a timeline your team can open, filter and review in the Kizari Workbench. From the directory of the quick start:
 
 ```
+python -m pip install "kizari>=0.1.1"   # 0.1.0 has no browser login and no --signing-key
 kizari login --signing-key agent.pub    # opens the browser: sign in or sign up, pick or name your organisation, approve
 kizari whoami                           # organisation, key prefix and role
 kizari push runs/<run-id>               # upload runs recorded to files (safe to repeat)

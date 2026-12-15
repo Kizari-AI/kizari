@@ -1,0 +1,91 @@
+# HTTP API
+
+The recorders and the CLI talk to hosted Kizari through a small HTTP API. Most integrations never call it directly: use `HttpSink` or `kizari push`. This page is for people writing a recorder in another language or debugging a rejected batch.
+
+Base address: `https://api.kizari.us`
+
+Authentication: `Authorization: Bearer <API key>` on every request. See [Sending runs](sending-runs.md) for the two kinds of key.
+
+## Endpoints
+
+| Method and path | Key | What |
+| --- | --- | --- |
+| `GET /healthz` | none | `{"ok": true}` |
+| `GET /v1/whoami` | any | Which organisation and key the request is using |
+| `POST /v1/events` | any ingest key | Send a batch of events and payloads |
+| `GET /v1/runs/{run_id}` | ingest key, not send only | Summary of a run |
+| `GET /v1/runs/{run_id}/events` | ingest key, not send only | The run's event envelopes, in order. No payloads |
+
+### GET /v1/whoami
+
+```json
+{"tenant_id": "...", "tenant_name": "Example Inc", "role": "ingest", "label": "ci-runner", "send_only": true}
+```
+
+`send_only` is present only for send only keys.
+
+### POST /v1/events
+
+```json
+{
+  "events": [ { "v": "0.1", "event_id": "...", "run_id": "...", "seq": 0, "...": "..." } ],
+  "blobs":  { "sha256:<hex>": "<base64 of the payload bytes>" }
+}
+```
+
+- `events` are envelopes exactly as the recorder produced them, in order. See [Event format](../concepts/event-format.md).
+- `blobs` maps each `payload_hash` to the payload bytes in standard base64. A payload already stored for your organisation may be left out, except with a send only key, which must include every payload in the batch.
+- At most 5,000 events per batch. A batch may hold events of several runs.
+- Each run must arrive in order from its first event. Later batches continue where the stored run ends.
+
+Response:
+
+```json
+{"accepted": 5, "duplicates": 0}
+```
+
+Sending events that are already stored, byte for byte, is safe and counted under `duplicates`.
+
+### GET /v1/runs/{run_id}
+
+```json
+{"run_id": "...", "tenant_id": "...", "agent_id": "support-agent", "agent_version": "0.1.0", "source": null,
+ "started_at": "2026-12-15T10:00:00+00:00", "ended_at": "2026-12-15T10:00:02+00:00", "outcome": "completed",
+ "head_hash": "sha256:...", "event_count": 5, "signed": true, "key_id": "...", "legal_hold": false}
+```
+
+Compare `head_hash` and `event_count` with what your recorder holds to confirm the stored run is the one you sent.
+
+## Errors
+
+Errors are JSON:
+
+```json
+{"error": "unknown_key", "message": "key k_... is not registered", "index": 0}
+```
+
+`index` is the position in `events` of the first event that failed, when there is one. A batch that fails is rejected whole.
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 400 | `bad_request` | `events` must be a list and `blobs` an object |
+| 401 | | Missing, wrong or revoked API key |
+| 403 | `forbidden` | The key cannot do this, or the run belongs to another organisation |
+| 403 | `send_only` | A send only key tried to read |
+| 404 | `not_found` | No such run for this organisation |
+| 409 | `chain_broken` | `seq` or `prev_hash` does not continue the stored run |
+| 409 | `event_id_conflict` | An event with this id exists with different content |
+| 409 | `conflict` | Two writers sent the same run at once. Retry |
+| 409 | `not_accepted` | Send only keys get this one answer for every rejection that depends on what is already stored, so the key cannot be used to learn about stored runs. Send the run again from its first event with the same content, or record a new run |
+| 413 | `batch_too_large` | More than 5,000 events |
+| 422 | envelope codes | An envelope is malformed. The message names the field |
+| 422 | `bad_blob`, `payload_mismatch` | A payload is not base64, or its bytes do not hash to its key |
+| 422 | `payload_missing` | An event's payload is neither in the batch nor stored |
+| 422 | `unknown_key` | The event is signed with a key that is not registered to the organisation |
+| 422 | `bad_signature` | The signature does not verify |
+| 422 | `mixed_signing` | A run mixes signed and unsigned events |
+| 422 | `unsigned_events` | The organisation requires signed events |
+
+## Stability
+
+The API is versioned in the path (`/v1`). It is alpha, like the packages: fields may be added, and anything removed or changed will be listed in the package changelogs first. Other paths on the same host serve the Workbench and are not a public interface.

@@ -1,0 +1,18 @@
+/* Kizari brand: ink, amber, stone, square corners. */
+:root {
+  --md-primary-fg-color: #121416;
+  --md-primary-fg-color--light: #2a2d31;
+  --md-primary-fg-color--dark: #121416;
+  --md-primary-bg-color: #ffffff;
+  --md-accent-fg-color: #b87400;
+  --md-typeset-a-color: #8a5a00;
+  --md-code-bg-color: #f4f2ed;
+}
+.md-typeset a { text-decoration: underline; text-underline-offset: 2px; }
+.md-typeset code, .md-typeset pre > code, .md-typeset .admonition, .md-typeset details,
+.md-typeset table:not([class]), .md-search__form, .md-typeset .md-button { border-radius: 0; }
+.md-typeset table:not([class]) { border: 1px solid #dcdad3; box-shadow: none; }
+.md-typeset table:not([class]) th { background: #edebe5; }
+.md-typeset h1 { font-weight: 600; color: #121416; }
+.md-header__button.md-logo img { height: 1.6rem; }
+.md-tabs { border-bottom: 2px solid #ffb224; }

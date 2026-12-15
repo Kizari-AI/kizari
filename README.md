@@ -26,6 +26,16 @@ kizari keygen agent.key > agent.pub
 Then follow "Record a run in five minutes" in [python/README.md](python/README.md).
 For TypeScript agents, see [js/README.md](js/README.md).
 
+## Documentation
+
+The full documentation is at https://docs.kizari.us and its source is in
+[docs/](docs/): quick starts, an integration guide written as a checklist,
+the recorder and framework pages for Python and TypeScript, guides for keys,
+redaction, bundles, anchors, authority checks and reconciliation, and the
+hosted service (sending runs, the Workbench, the HTTP API). For an AI coding
+assistant, https://docs.kizari.us/llms-full.txt is the whole of it in one
+plain text file.
+
 ## Formats
 
 The formats are versioned and documented next to the code that reads them:

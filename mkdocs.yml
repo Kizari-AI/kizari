@@ -1,0 +1,80 @@
+site_name: Kizari Docs
+site_description: Documentation for the open source Kizari recorder and verifier, and for hosted Kizari.
+site_url: https://docs.kizari.us/
+repo_url: https://github.com/Kizari-AI/kizari
+repo_name: Kizari-AI/kizari
+edit_uri: edit/main/docs/
+copyright: Copyright 2026 Mizuki Labs, Inc. Code and docs are licensed under Apache 2.0.
+strict: true
+
+theme:
+  name: material
+  logo: assets/kizari-mark.svg
+  favicon: assets/favicon.svg
+  font:
+    text: Geist
+    code: Geist Mono
+  palette:
+    - scheme: default
+      primary: custom
+      accent: custom
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.action.edit
+    - search.highlight
+    - toc.follow
+
+extra_css:
+  - assets/kizari.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Start:
+      - Overview: index.md
+      - Quick start (Python): quickstart.md
+      - Quick start (TypeScript): quickstart-typescript.md
+      - Integration guide: integrate.md
+  - Concepts:
+      - How Kizari works: concepts/how-it-works.md
+      - Event format: concepts/event-format.md
+      - What verification proves: concepts/verification.md
+  - Python:
+      - Recorder: python/recorder.md
+      - Agent frameworks: python/frameworks.md
+  - TypeScript:
+      - Recorder: typescript/recorder.md
+      - Agent frameworks: typescript/frameworks.md
+  - Guides:
+      - Signing keys: guides/keys.md
+      - Redaction: guides/redaction.md
+      - Evidence bundles: guides/bundles.md
+      - Anchors: guides/anchors.md
+      - Importing traces: guides/importers.md
+      - Authority checks: guides/authority.md
+      - Reconciliation: guides/reconcile.md
+      - Harm predicates: guides/harm.md
+      - Investigation reports: guides/reports.md
+  - Hosted Kizari:
+      - Overview and plans: hosted/overview.md
+      - Sending runs: hosted/sending-runs.md
+      - Workbench: hosted/workbench.md
+      - HTTP API: hosted/http-api.md
+  - Reference:
+      - Command line: reference/cli.md
+      - Configuration: reference/configuration.md
+      - For AI coding assistants: reference/ai-assistants.md

@@ -13,3 +13,4 @@ runs/
 # Synthetic fixture runs for the examples are source (disposable test key)
 !python/examples/reconcile/runs/
 !python/examples/authority/runs/
+site/
