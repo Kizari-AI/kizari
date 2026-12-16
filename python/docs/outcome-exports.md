@@ -1,6 +1,6 @@
 # Outcome exports
 
-`kizari reconcile` compares what a recorded run says an agent did with records from the system that actually holds the outcome: the payment processor, the help desk, the CRM. Those records reach the matcher as an export file. This page defines that file and gives the field mappings for the first two sources, so anyone can produce an export themselves and so a reviewer can redo a mapping from the source's raw answer.
+`kizari reconcile` compares what a recorded run says an agent did with records from the system that actually holds the outcome: the payment processor, the help desk, the CRM. Those records reach the matcher as an export file. This page defines that file and gives the field mappings for the first two sources and the fields of each action family, so anyone can produce an export themselves and so a reviewer can redo a mapping from the source's raw answer.
 
 An export is unsigned independent evidence. The matcher never upgrades it, never joins by amount, time or similarity, and treats a record that is absent as unknown, never as a failure.
 
@@ -112,6 +112,36 @@ Things to know:
 - Cursor paging must advance. If Zendesk reports more audits but gives no cursor, or the same cursor twice, the history is incomplete; say so next to the export. An audit id that appears twice is refused, because a `record_id` must be unique.
 - Audits of an archived ticket are returned without pagination. If Zendesk reports more than the answer holds, the rest was not read; say so next to the export.
 - Zendesk has no test mode. Mark the export `synthetic` for a sandbox or test instance.
+
+## Family `message.send`
+
+A claim says one message was sent to one recipient. `ref` is the provider's id for the message, `object_ref` the conversation it belongs to (a ticket, a thread) when there is one, and `values` holds `status`, `recipient`, and optionally `channel` and `content_sha256`.
+
+- `status`: `delivered` confirms delivery to the recipient's mail server or carrier. `sent` confirms that the provider handed the message off, and nothing more. `queued`, `accepted`, `scheduled`, `sending` and `deferred` are pending. `bounced`, `failed`, `rejected`, `dropped`, `suppressed` and `undelivered` contradict a claimed send. Any other status, including opens and clicks, is reported as not interpreted. Export one record per state the provider reports, so the latest state at the cutoff is the one that counts.
+- `recipient`: the address or number the provider sent to, as text. It is compared as written. Two addresses that differ only in letter case are treated as the same address, and the finding says so. A record that names no recipient confirms nothing (reason `recipient_absent`), though a failure in it still contradicts the claim.
+- `channel`: for example `email` or `sms`. Compared only when both sides give one.
+- `content_sha256`: `sha256:` and 64 lower case hex digits over the message body as the provider holds it. It is compared only when the claim and the record both carry one, and otherwise the finding states that content was not compared. Hash the same bytes on both sides (say which: the plain text body, the rendered HTML) or the digests will differ for a message that is the same. The export never needs the message text, and a finding never carries it.
+- A claim of `delivered` checked against a record that shows only `sent` is pending (reason `delivery_not_observed`).
+- That a person read the message is never established.
+- A case file can map only `status`, `recipient`, `channel` and `content_sha256` from the run (besides the two references). Any other mapped field, such as a body or a subject, is not read from the event: its entry in the claim's provenance says `not_read`, and its value appears in no finding, complete or incomplete.
+
+There is no adapter for a mail or messaging provider yet. Build the export from the provider's message events and keep the source bytes as described below.
+
+## Family `access.change`
+
+A claim says one permission was granted to, or revoked from, one principal. `ref` is the access system's own id for the change (an audit log entry, a change request), `object_ref` the principal, and `values` holds `action`, `permission`, `status` and optionally `resource`. The claim needs an `object_ref`: a change to one person's access never confirms another's, and a bound entry that names a different principal contradicts the claim.
+
+- `action`: `grant` or `revoke`. `granted`, `add`, `added`, `assign` and `assigned` read as a grant; `revoked`, `remove`, `removed`, `unassign` and `unassigned` as a revoke. Anything else is reported as not interpreted. The opposite action contradicts the claim.
+- `permission`: the role, scope or group, as the system names it. Compared as written, including letter case. A different permission contradicts the claim, which is how a broader role than the one claimed shows up.
+- `resource`: what the permission applies to. Compared when both sides name one. When only one side does, the finding says the resource was not compared. Empty text names no resource and is read as not named, on the claim and on the entry, so two entries that differ only in an empty and an omitted resource are one state.
+- `status`: `applied`, `succeeded` and `completed` confirm. `pending`, `requested` and `awaiting_approval` are pending. `denied`, `failed`, `rejected` and `rolled_back` contradict. An entry with no status is reported as not interpreted, so map the source's own notion of a completed change to `applied` in the mapping and say so in `export.version`.
+- The claim may map the run's own `status`. It is kept as the run stated it. `applied`, `succeeded`, `completed`, `ok`, `success` and `done` are read as the run reporting the change as made, and so are `granted` on a grant and `revoked` on a revoke. A status that names the other direction gives `unknown` with reason `claim_status_conflicts_with_action`. Any other stated status, including `denied`, `pending` and null, gives `unknown` with reason `claim_not_an_applied_change`: the finding never says the run claimed a success it did not state. Without a mapped status the finding says so in its limitations.
+- What the bound entry states is compared before what it leaves out. An entry that says the change failed (`denied`, `failed`, `rejected`, `rolled_back`), or that states a different action, permission or resource, contradicts the claim even when it names no permission or no recognisable action. An applied entry that matches as far as it goes, with the permission or the action missing, confirms nothing.
+- An entry that applies the opposite change to the same principal, permission and resource is reported as later state only when the source says it is later: a later `observed_at`, or the same time and a higher `source_seq` on both entries. It neither confirms nor disproves the change, and it is cited in the finding's sources with `role: related_not_bound`. At the same time without sequence numbers the finding says the order is not established. Record and export ids never decide order. Whether the principal holds the permission now is not something a change entry establishes.
+
+These are the rules of comparator `access/0.2`. A finding names the comparator that made it, and `kizari verify` recomputes a sealed finding with that comparator, then compares the whole finding with the sealed one. `access/0.1`, the first version, is kept unchanged for that purpose only, so a bundle sealed with it verifies as it did; the verifier adds the warning `finding_superseded_rules` to say later rules exist, and a report draft says the same beside the verdict. New findings always use the current comparator. `access/0.1` differed in three decisions: a status naming the other direction (`revoked` on a grant) counted as the run reporting success; an entry without a recognised action or without a permission was `unknown` before anything else it stated was compared, except a stated failure on an entry without a permission; and an empty resource was a value of its own, compared with the claim and told apart from an omitted one. A change to a comparator's decisions or wording takes a new comparator name, and the earlier version stays available to the verifier.
+
+There is no adapter for an identity provider yet.
 
 ## Keeping the source bytes
 

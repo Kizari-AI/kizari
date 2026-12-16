@@ -10,7 +10,7 @@ needs to repeat an investigation without the vendor's help:
   earlier bundle, the new bundle carries that first time and names the
   earlier bundle, so a later re-export cannot quietly restart the clock.
 * **Findings**: the machine-readable result of a rule (reconciliation,
-  authority) together with the exact input it was computed from. Each is
+  authority, policy citation) together with the exact input it was computed from. Each is
   stored as ``findings/<finding_id>.json``. The input refers to runs and
   exhibits in the same bundle only, so the verifier recomputes every
   finding from the bundle and fails the bundle when the sealed result
@@ -31,9 +31,11 @@ from .canonical import canonical_bytes, sha256_hex
 
 KIND_RECONCILE = "reconcile"
 KIND_AUTHORITY = "authority"
-KINDS = (KIND_RECONCILE, KIND_AUTHORITY)
+KIND_POLICY = "policy"
+KINDS = (KIND_RECONCILE, KIND_AUTHORITY, KIND_POLICY)
 
 EXHIBIT_KIND_EXPORT = "export"
+EXHIBIT_KIND_POLICY = "policy-history"   # an exported policy history (kizari.policy), cited by a policy finding
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 EXHIBIT_PATH_RE = re.compile(r"^exhibits/([0-9a-f]{64})\Z")
@@ -111,8 +113,12 @@ def worst_authority_status(checks: list[Mapping[str, Any]]) -> str:
     return "authorized" if checks else "no_actions"
 
 
-def compute(spec: FindingSpec, runs: Mapping[str, RunView], exhibits: Mapping[str, bytes]) -> Computed:
-    """Compute one finding from bundled runs and exhibits only. Raises SealError."""
+def compute(spec: FindingSpec, runs: Mapping[str, RunView], exhibits: Mapping[str, bytes],
+            comparator: str | None = None) -> Computed:
+    """Compute one finding from bundled runs and exhibits only. Raises SealError.
+
+    ``comparator`` is given only by the verifier: the comparator a sealed reconcile finding states,
+    so a finding made under released rules is recomputed under those same rules."""
     check_id(spec.finding_id, "finding_id")
     inp = spec.input
     if not isinstance(inp, Mapping):
@@ -122,14 +128,16 @@ def compute(spec: FindingSpec, runs: Mapping[str, RunView], exhibits: Mapping[st
         raise SealError(f"finding {spec.finding_id}: run {run_id!r} is not in this bundle")
     run = runs[run_id]
     if spec.kind == KIND_RECONCILE:
-        return _reconcile(spec, inp, run_id, run, exhibits)
+        return _reconcile(spec, inp, run_id, run, exhibits, comparator)
     if spec.kind == KIND_AUTHORITY:
         return _authority(spec, inp, run_id, run)
+    if spec.kind == KIND_POLICY:
+        return _policy(spec, inp, run_id, run, exhibits)
     raise SealError(f"finding {spec.finding_id}: unknown kind {spec.kind!r}")
 
 
 def _reconcile(spec: FindingSpec, inp: Mapping[str, Any], run_id: str, run: RunView,
-               exhibits: Mapping[str, bytes]) -> Computed:
+               exhibits: Mapping[str, bytes], comparator: str | None = None) -> Computed:
     from .outcomes import OutcomeError
     from .outcomes.case import (claim_from_run, export_from_bytes, export_json_problem, export_scope_problem,
                                 reconcile_case)
@@ -164,9 +172,9 @@ def _reconcile(spec: FindingSpec, inp: Mapping[str, Any], run_id: str, run: RunV
                              f" {problem}. A bundle carries the export's bytes, so out-of-scope records would"
                              " reach the reviewer. Seal an export scoped to the claim's tenant and account.")
     try:
-        claim = claim_from_run(dict(claim_spec), family, list(run.events), run.blobs, run.evidence)
-        exports = [export_from_bytes(exhibits[i], i, family, claim.tenant, claim.account) for i in ids]
-        f = reconcile_case(dict(inp), claim, exports, default_case=spec.finding_id)
+        claim = claim_from_run(dict(claim_spec), family, list(run.events), run.blobs, run.evidence, comparator)
+        exports = [export_from_bytes(exhibits[i], i, family, claim.tenant, claim.account, comparator) for i in ids]
+        f = reconcile_case(dict(inp), claim, exports, default_case=spec.finding_id, comparator=comparator)
     except (OutcomeError, KeyError, TypeError, ValueError) as e:
         raise SealError(f"finding {spec.finding_id}: {e}") from None
     return Computed(KIND_RECONCILE, RULE_VERSION, run_id, f.status, list(ids), _plain(f.as_dict()))
@@ -180,6 +188,12 @@ def _authority(spec: FindingSpec, inp: Mapping[str, Any], run_id: str, run: RunV
         raise SealError(f"finding {spec.finding_id}: unexpected input fields {extra}")
     if run.evidence == "unverified":
         raise SealError(f"finding {spec.finding_id}: run {run_id} does not verify; authority not checked")
+    # An authority check reads every event: a payload that is withheld or missing could hold an
+    # approval or an action, so the check is refused, not made over what is left.
+    absent = sum(1 for e in run.events if e.get("payload_hash") not in run.blobs)
+    if absent:
+        raise SealError(f"finding {spec.finding_id}: {absent} payload(s) of run {run_id} are withheld or missing;"
+                        " an authority check needs every payload of the run")
     try:
         rep = check_authority(list(run.events), run.blobs, inp.get("spec"))
     except (AuthorityError, KeyError, TypeError, ValueError) as e:
@@ -187,6 +201,78 @@ def _authority(spec: FindingSpec, inp: Mapping[str, Any], run_id: str, run: RunV
     result = {"run_id": run_id, "evidence": run.evidence, **rep.as_dict()}
     result = _plain(result)
     return Computed(KIND_AUTHORITY, RULE_VERSION, run_id, worst_authority_status(result["checks"]), [], result)
+
+
+def _policy(spec: FindingSpec, inp: Mapping[str, Any], run_id: str, run: RunView,
+            exhibits: Mapping[str, bytes]) -> Computed:
+    """Which version of a policy was in force when a recorded event happened.
+
+    The policy history is an exhibit of the bundle, so the reviewer holds the organisation's own
+    words and recomputes the chain. The finding says which version had taken effect by the time
+    the event records. It does not say the agent was given the policy or followed it, and it
+    does not check the history's anchors: that needs a choice of timestamp roots, which a sealed
+    result must not depend on (``kizari policy verify`` on the exhibit file checks them).
+    """
+    from .outcomes import OutcomeError
+    from .outcomes.case import export_json_problem, strict_json, utc
+    from .policy import CITATION_RULE_VERSION, PolicyError, check_history, parse_content
+
+    fid = spec.finding_id
+    extra = sorted(set(inp) - {"run_id", "event_seq", "exhibit"})
+    if extra:
+        raise SealError(f"finding {fid}: unexpected input fields {extra}")
+    xid, seq = inp.get("exhibit"), inp.get("event_seq")
+    if not isinstance(xid, str) or xid not in exhibits:
+        raise SealError(f"finding {fid}: the policy history {xid!r} is not an exhibit of this bundle")
+    if type(seq) is not int or seq < 0:
+        raise SealError(f"finding {fid}: event_seq must be the number of an event of the run")
+    if run.evidence == "unverified":
+        raise SealError(f"finding {fid}: run {run_id} does not verify, so the time of its event cannot be used")
+    event = next((e for e in run.events if type(e.get("seq")) is int and e["seq"] == seq), None)
+    if event is None:
+        raise SealError(f"finding {fid}: run {run_id} has no event {seq}")
+    problem = export_json_problem(exhibits[xid])
+    if problem:
+        raise AmbiguousError(f"finding {fid}: exhibit {xid} cannot be read one way: {problem}")
+    doc = strict_json(exhibits[xid])
+    try:
+        if not isinstance(doc, Mapping):
+            raise PolicyError("not a policy history")
+        chain = {k: v for k, v in doc.items() if k != "anchors"}
+        res = check_history(chain)
+    except PolicyError as e:
+        raise SealError(f"finding {fid}: exhibit {xid}: {e}") from None
+    if not res.ok:
+        first = res.problems[0]
+        raise SealError(f"finding {fid}: the policy history in exhibit {xid} does not check out:"
+                        f" {first['problem']} ({first['detail']})")
+    try:
+        when = utc(event.get("ts"))
+        current = None
+        for v in doc["versions"]:
+            if utc(v["effective_from"]) <= when:
+                current = v
+    except OutcomeError as e:
+        raise SealError(f"finding {fid}: {e}") from None
+    if current is None:
+        status = "not_yet_in_force"
+    elif current["state"] == "retired":
+        status = "retired"
+    else:
+        status = "in_force"
+    version = None
+    if current is not None:
+        version = {"version": current["version"], "hash": current["hash"], "content_hash": current["content_hash"],
+                   "state": current["state"], "effective_from": current["effective_from"],
+                   "created_at": current["created_at"], "title": parse_content(current["content"]).title}
+    result = {"run_id": run_id, "evidence": run.evidence, "rule_version": CITATION_RULE_VERSION,
+              "event": {"seq": seq, "event_id": event.get("event_id"), "type": event.get("type"),
+                        "time": event.get("ts"), "time_source": "recorder"},
+              "exhibit": xid,
+              "policy": {"tenant_id": doc["tenant_id"], "policy_id": doc["policy_id"], "versions": res.versions,
+                         "head": res.head},
+              "status": status, "version": version, "anchors": "not_checked"}
+    return Computed(KIND_POLICY, CITATION_RULE_VERSION, run_id, status, [xid], _plain(result))
 
 
 def _plain(obj: Any) -> Any:
@@ -301,6 +387,32 @@ def earliest_seals(prior: Mapping[str, Mapping[str, Any]]) -> dict[str, tuple[st
             if t and (e["sha256"] not in out or t < out[e["sha256"]][0]):
                 out[e["sha256"]] = (t, e["first_sealed_at"], origin)
     return out
+
+
+def _sealed_comparator(doc: Mapping[str, Any]) -> tuple[str, str, bool | None] | None:
+    """(family, comparator name, superseded) a sealed reconcile finding states, or None when it states none.
+
+    ``superseded`` is None when this verifier has no comparator of that name for the family. The name
+    only selects among released rules: the recomputed finding carries the name too, and every byte of
+    it is still compared with the sealed one.
+    """
+    from .outcomes.comparators import OutcomeError, comparator_for, is_superseded
+
+    result, inp = doc.get("result"), doc.get("input")
+    if doc.get("kind") != KIND_RECONCILE or not isinstance(result, Mapping) or not isinstance(inp, Mapping):
+        return None
+    family, name = inp.get("family"), result.get("comparator")
+    if not isinstance(family, str) or not isinstance(name, str):
+        return None
+    try:
+        comparator_for(family, name)
+    except OutcomeError:
+        try:
+            comparator_for(family)
+        except OutcomeError:
+            return None  # unknown family: the recomputation reports it
+        return family, name, None
+    return family, name, is_superseded(family, name)
 
 
 def verify_sealed(manifest: Mapping[str, Any], listed: Mapping[str, str], read: Callable[[str], bytes],
@@ -434,8 +546,14 @@ def verify_sealed(manifest: Mapping[str, Any], listed: Mapping[str, str], read: 
                 or doc.get("kind") != kind or doc.get("rule_version") != entry.get("rule_version"):
             fail("bad_finding", "file does not match its manifest entry")
             continue
+        sealed_with = _sealed_comparator(doc)
+        if sealed_with is not None and sealed_with[2] is None:
+            fail("finding_rule_version", f"sealed with comparator {sealed_with[1]!r} for {sealed_with[0]!r}, which"
+                                         " this verifier does not implement")
+            continue
         try:
-            c = compute(FindingSpec(fid, doc["kind"], doc.get("input")), runs, exhibits)
+            c = compute(FindingSpec(fid, doc["kind"], doc.get("input")), runs, exhibits,
+                        sealed_with[1] if sealed_with else None)
         except SealError as e:
             fail(e.code, str(e))
             continue
@@ -462,6 +580,10 @@ def verify_sealed(manifest: Mapping[str, Any], listed: Mapping[str, str], read: 
             continue
         chk.ok = True
         chk.status = c.status
+        if sealed_with is not None and sealed_with[2]:
+            add_issue("warning", "finding_superseded_rules",
+                      f"finding {fid}: made and recomputed with comparator {sealed_with[1]}, which later rules"
+                      f" for {sealed_with[0]} replace; the current rules may decide the same evidence differently")
     for name in listed:
         if FINDING_PATH_RE.match(name) and name not in f_paths:
             add_issue("error", "unlisted_finding", f"{name} is not described in manifest.findings")

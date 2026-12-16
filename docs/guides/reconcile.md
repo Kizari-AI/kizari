@@ -11,7 +11,9 @@ The result is a finding (`kizari.finding/0.1`, rule `reconcile/0.1`). It carries
 The matcher core does not branch on the kind of action. Family comparators handle the comparison:
 
 * `money.refund` compares status, amount in integer minor units and an explicit currency. Unlike currencies are never compared by amount.
-* `record.update` compares the written value at the linked revision. The record must be named on both the claim and the bound observation. A later revision is reported as later state and never disproves a historical write, and in the same id space only the signed revision itself can confirm or contradict the write, whatever history the export holds. 
+* `record.update` compares the written value at the linked revision. The record must be named on both the claim and the bound observation. A later revision is reported as later state and never disproves a historical write, and in the same id space only the signed revision itself can confirm or contradict the write, whatever history the export holds.
+* `message.send` compares the status, the recipient and, when both sides carry one, the channel and a digest of the content. A provider's `sent` confirms a handoff only, a bounce contradicts, and message text is never read or put in a finding.
+* `access.change` compares a grant or revoke of one permission for one principal. The principal must be named on both sides. A different permission, resource or action contradicts the claim; a later reversal is reported as later state.
 
 Adapters that fetch exports from real systems are not part of this package.
 

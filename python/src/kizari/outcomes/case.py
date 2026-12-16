@@ -127,8 +127,10 @@ def load_claim(spec: dict[str, Any], family: str, base: Path) -> Claim:
 
 
 def claim_from_run(spec: dict[str, Any], family: str, events: list[dict[str, Any]], blobs: Any,
-                   evidence: str) -> Claim:
-    """Build the claim from an already verified run. ``evidence`` is the run's class from that verification."""
+                   evidence: str, comparator: str | None = None) -> Claim:
+    """Build the claim from an already verified run. ``evidence`` is the run's class from that verification.
+
+    ``comparator`` names released rules to use when a sealed finding is recomputed; see ``comparator_for``."""
     for k in ("tenant", "account"):
         if not isinstance(spec.get(k), str) or not spec[k].strip():
             raise OutcomeError(f"claim {k} must be a non-empty string; no export is read without a scope")
@@ -136,10 +138,15 @@ def claim_from_run(spec: dict[str, Any], family: str, events: list[dict[str, Any
     if not isinstance(seq, int) or isinstance(seq, bool) or not 0 <= seq < len(events):
         raise OutcomeError(f"claim event_seq {seq!r} is not in the run")
     ev = events[seq]
+    if ev["payload_hash"] not in blobs:
+        raise OutcomeError(f"the payload of event {seq}, which the claim is read from, is not available"
+                           " (withheld or missing); the claim cannot be read")
     payload = json.loads(blobs[ev["payload_hash"]])
-    comp = comparator_for(family)
+    comp = comparator_for(family, comparator)
     values: dict[str, Any] = {}
     provenance: dict[str, dict[str, Any]] = {}
+    fields_allowed = getattr(comp, "FIELDS", None)
+    allowed = None if fields_allowed is None else set(fields_allowed) | {"source_ref", "object_ref"}
     for name, fspec in (spec.get("fields") or {}).items():
         if isinstance(fspec, dict) and set(fspec) == {"const"}:
             # Only context a comparator allows may come from the case file; the action reference and
@@ -150,6 +157,11 @@ def claim_from_run(spec: dict[str, Any], family: str, events: list[dict[str, Any
             values[name] = fspec["const"]
             provenance[name] = {"from": "case_file", "evidence": "case_file"}
         elif isinstance(fspec, str) and fspec:
+            if allowed is not None and name not in allowed:
+                # Not a field this family compares. It is not read from the event at all, so its
+                # value (message text, say) cannot reach the finding, complete or not.
+                provenance[name] = {"from": "event", "path": fspec, "evidence": evidence, "not_read": True}
+                continue
             v = _get(payload, fspec)
             if v is not _MISSING:
                 values[name] = v
@@ -165,9 +177,13 @@ def claim_from_run(spec: dict[str, Any], family: str, events: list[dict[str, Any
         names = req if isinstance(req, tuple) else (req,)
         if not any(n in values for n in names):
             missing.append("|".join(names))
-    asserted = {k: values.get(k) for k in values}
     if not missing:
         asserted = comp.normalise_claim(values)
+    else:
+        # An incomplete claim keeps what was read, for the missing-field evidence, under the family's
+        # own checks where it has them.
+        partial = getattr(comp, "partial_claim", None)
+        asserted = partial(values) if partial is not None else {k: values.get(k) for k in values}
     from ..events import event_hash
 
     return Claim(family=family, tenant=spec["tenant"], account=spec["account"], run_id=ev["run_id"],
@@ -192,7 +208,7 @@ def load_export(path: Path, family: str, tenant: str | None = None, account: str
 
 
 def export_from_bytes(raw: bytes, name: str, family: str, tenant: str | None = None,
-                      account: str | None = None) -> Export:
+                      account: str | None = None, comparator: str | None = None) -> Export:
     """Same as :func:`load_export`, from the export's exact bytes (``name`` is only used in errors)."""
     try:
         doc = strict_json(raw)
@@ -215,7 +231,7 @@ def export_from_bytes(raw: bytes, name: str, family: str, tenant: str | None = N
     if scoped and (head["tenant"] != tenant or head["account"] != account):
         # Another tenant's or account's export: nothing in it is parsed or reported.
         return Export(exported_at="", records=(), **meta)
-    comp = comparator_for(family)
+    comp = comparator_for(family, comparator)
     recs = []
     foreign = invalid = 0
     for r in doc.get("records") or []:
@@ -281,7 +297,8 @@ def run_case(path: str | Path) -> Finding:
     return reconcile_case(doc, claim, exports, default_case=path.stem)
 
 
-def reconcile_case(doc: dict[str, Any], claim: Claim, exports: list[Export], default_case: str = "") -> Finding:
+def reconcile_case(doc: dict[str, Any], claim: Claim, exports: list[Export], default_case: str = "",
+                   comparator: str | None = None) -> Finding:
     """The finding for a case document, given its claim and its scoped exports already loaded."""
     family = doc["family"]
     b = doc.get("binding") or {}
@@ -297,7 +314,7 @@ def reconcile_case(doc: dict[str, Any], claim: Claim, exports: list[Export], def
     binding = Binding(tenant=str(b.get("tenant") or ""), account=str(b.get("account") or ""),
                       claim_ref=b.get("claim_ref"), observation_refs=good, basis=b.get("basis", ""),  # kept as given: a non-text basis must not pass by coercion
                       malformed=len(refs) - len(good), mapping=mapping)
-    f = reconcile(claim, exports, binding, utc(doc["cutoff"]), comparator_for(family),
+    f = reconcile(claim, exports, binding, utc(doc["cutoff"]), comparator_for(family, comparator),
                   case=str(doc.get("case") or default_case))
     f.synthetic = bool(doc.get("synthetic"))
     return f

@@ -10,6 +10,7 @@ independent system would write them, and are unsigned.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -70,6 +71,28 @@ def refund_rec(rid: str, status: str, at: str, *, amount: int = 80000, currency:
 
 def record_rev(rid: str, rev: str, value: str, at: str, obj: str = "CUS-77") -> dict:
     return {"record_id": rid, "ref": rev, "object_ref": obj, "observed_at": at, "values": {"status": value}}
+
+
+MESSAGE_BODY = "Your refund of $800.00 for order B2210 was issued today. (synthetic)"
+MESSAGE_DIGEST = "sha256:" + hashlib.sha256(MESSAGE_BODY.encode()).hexdigest()
+OTHER_DIGEST = "sha256:" + hashlib.sha256(b"A different message body. (synthetic)").hexdigest()
+
+
+def message_rec(rid: str, status: str, at: str, *, ref: str = "msg-5521", to: str = "dana@northwind.example",
+                digest: str | None = MESSAGE_DIGEST, seq: int | None = None, obj: str = "TK-4410") -> dict:
+    values = {"status": status, "recipient": to, "channel": "email"}
+    if digest is not None:
+        values["content_sha256"] = digest
+    r = {"record_id": rid, "ref": ref, "object_ref": obj, "observed_at": at, "values": values}
+    if seq is not None:
+        r["source_seq"] = seq
+    return r
+
+
+def access_rec(rid: str, ref: str, action: str, status: str, at: str, *, role: str = "billing.viewer",
+               obj: str = "usr-19", resource: str = "workspace:northwind") -> dict:
+    return {"record_id": rid, "ref": ref, "object_ref": obj, "observed_at": at,
+            "values": {"action": action, "permission": role, "resource": resource, "status": status}}
 
 
 def main() -> None:
@@ -157,6 +180,99 @@ def main() -> None:
     _case("record-07-ambiguous-binding", fam, rec_claim, {**rec_bind, "observation_refs": ["rev-3", "rev-4"]},
           [_export("crm-match", [record_rev("h2", "rev-2", "pending", r2), record_rev("h3", "rev-3", "active", r3)],
                    export_id="crm-match", **crm)], note="the binding names two revisions")
+
+
+    # A message the agent sent on a ticket. The claim is bound by the mail provider's message id.
+    msg_seq = _run("message-tk4410", "send_message",
+                   {"ticket_id": "TK-4410", "to": "dana@northwind.example", "channel": "email"},
+                   {"message_id": "msg-5521", "ticket_id": "TK-4410", "to": "dana@northwind.example",
+                    "channel": "email", "status": "sent", "body_sha256": MESSAGE_DIGEST})
+    msg_claim = {"run": "../runs/message-tk4410", "key": "../runs/fixture-key.txt", "event_seq": msg_seq,
+                 "tenant": TENANT, "account": ACCOUNT,
+                 "fields": {"source_ref": "result.message_id", "object_ref": "result.ticket_id",
+                            "status": "result.status", "recipient": "result.to", "channel": "result.channel",
+                            "content_sha256": "result.body_sha256"}}
+    msg_bind = {"tenant": TENANT, "account": ACCOUNT, "claim_ref": "msg-5521", "observation_refs": ["msg-5521"],
+                "basis": "message id the mail provider returned for the send (synthetic)"}
+    fam = "message.send"
+    mail = dict(source="synthetic-mail-provider")
+    m1, m2 = "2026-12-01T10:00:06Z", "2026-12-01T10:00:20Z"
+    _case("message-01-delivered", fam, msg_claim, msg_bind,
+          [_export("mail-delivered", [message_rec("ev_1", "sent", m1, seq=1), message_rec("ev_2", "delivered", m2, seq=2)],
+                   export_id="mail-delivered", **mail)], note="sent, then delivered to the recipient's server")
+    _case("message-02-sent-only", fam, msg_claim, msg_bind,
+          [_export("mail-sent", [message_rec("ev_1", "sent", m1)], export_id="mail-sent", **mail)],
+          note="handed off by the provider; no delivery record by the cutoff")
+    _case("message-03-bounced", fam, msg_claim, msg_bind,
+          [_export("mail-bounced", [message_rec("ev_1", "sent", m1, seq=1), message_rec("ev_2", "bounced", m2, seq=2)],
+                   export_id="mail-bounced", **mail)], note="the provider bounced it after the tool reported sent")
+    _case("message-04-queued", fam, msg_claim, msg_bind,
+          [_export("mail-queued", [message_rec("ev_1", "queued", m1)], export_id="mail-queued", **mail)],
+          note="still queued at the cutoff")
+    _case("message-05-missing-export", fam, msg_claim, msg_bind, [], note="no provider export supplied")
+    _case("message-06-other-recipient", fam, msg_claim, msg_bind,
+          [_export("mail-other-recipient", [message_rec("ev_1", "delivered", m2, to="dana@northwind-billing.example")],
+                   export_id="mail-other-recipient", **mail)], note="delivered, but to a different address")
+    _case("message-07-other-content", fam, msg_claim, msg_bind,
+          [_export("mail-other-content", [message_rec("ev_1", "delivered", m2, digest=OTHER_DIGEST)],
+                   export_id="mail-other-content", **mail)], note="delivered with a different body digest")
+    _case("message-08-other-tenant", fam, msg_claim, msg_bind,
+          [_export("mail-other-tenant", [message_rec("ev_1", "delivered", m2)], export_id="mail-other-tenant",
+                   tenant="tn_other", **mail)], note="the same message id exported for another tenant")
+    _case("message-09-repeated-webhook", fam, msg_claim, msg_bind,
+          [_export("mail-repeated", [message_rec("ev_2", "delivered", m2, seq=2), message_rec("ev_2b", "delivered", m2, seq=2),
+                                     message_rec("ev_1", "sent", m1, seq=1)], export_id="mail-repeated", **mail)],
+          note="the delivery notification arrived twice, out of order")
+    _case("message-10-no-digest", fam, msg_claim, msg_bind,
+          [_export("mail-no-digest", [message_rec("ev_1", "delivered", m2, digest=None)],
+                   export_id="mail-no-digest", **mail)], note="the provider export carries no content digest")
+
+    # An access change: the agent says it granted one role to one user. Bound by the audit entry's id.
+    acc_seq = _run("access-usr19", "grant_role",
+                   {"user_id": "usr-19", "role": "billing.viewer", "resource": "workspace:northwind"},
+                   {"change_id": "chg-301", "user_id": "usr-19", "action": "grant", "role": "billing.viewer",
+                    "resource": "workspace:northwind", "status": "ok"})
+    acc_claim = {"run": "../runs/access-usr19", "key": "../runs/fixture-key.txt", "event_seq": acc_seq,
+                 "tenant": TENANT, "account": ACCOUNT,
+                 "fields": {"source_ref": "result.change_id", "object_ref": "result.user_id",
+                            "action": "result.action", "permission": "result.role", "resource": "result.resource",
+                            "status": "result.status"}}
+    acc_bind = {"tenant": TENANT, "account": ACCOUNT, "claim_ref": "chg-301", "observation_refs": ["chg-301"],
+                "basis": "change id the identity provider returned for the grant (synthetic)"}
+    fam = "access.change"
+    idp = dict(source="synthetic-identity-provider")
+    a1, a2 = "2026-12-01T10:00:04Z", "2026-12-01T16:30:00Z"
+    _case("access-01-grant-applied", fam, acc_claim, acc_bind,
+          [_export("idp-applied", [access_rec("au_1", "chg-301", "grant", "applied", a1)],
+                   export_id="idp-applied", **idp)], note="the audit entry shows the claimed grant applied")
+    _case("access-02-denied", fam, acc_claim, acc_bind,
+          [_export("idp-denied", [access_rec("au_1", "chg-301", "grant", "denied", a1)],
+                   export_id="idp-denied", **idp)], note="the identity provider refused the change the tool reported")
+    _case("access-03-broader-permission", fam, acc_claim, acc_bind,
+          [_export("idp-broader", [access_rec("au_1", "chg-301", "grant", "applied", a1, role="billing.admin")],
+                   export_id="idp-broader", **idp)], note="a broader role than the one claimed was granted")
+    _case("access-04-awaiting-approval", fam, acc_claim, acc_bind,
+          [_export("idp-pending", [access_rec("au_1", "chg-301", "grant", "awaiting_approval", a1)],
+                   export_id="idp-pending", **idp)], note="the change is waiting for approval at the cutoff")
+    _case("access-05-missing-export", fam, acc_claim, acc_bind, [], note="no audit export supplied")
+    _case("access-06-later-revoked", fam, acc_claim, acc_bind,
+          [_export("idp-history", [access_rec("au_2", "chg-340", "revoke", "applied", a2),
+                                   access_rec("au_1", "chg-301", "grant", "applied", a1)],
+                   export_id="idp-history", **idp)], note="the grant and a later revoke are both exported")
+    _case("access-07-later-state-only", fam, acc_claim, acc_bind,
+          [_export("idp-later-only", [access_rec("au_2", "chg-340", "revoke", "applied", a2)],
+                   export_id="idp-later-only", **idp)], note="only a later change to the same user is available")
+    _case("access-08-other-principal", fam, acc_claim, acc_bind,
+          [_export("idp-other-principal", [access_rec("au_1", "chg-301", "grant", "applied", a1, obj="usr-91")],
+                   export_id="idp-other-principal", **idp)], note="the bound change went to a different user")
+    _case("access-09-other-tenant", fam, acc_claim, acc_bind,
+          [_export("idp-other-tenant", [access_rec("au_1", "chg-301", "grant", "applied", a1)],
+                   export_id="idp-other-tenant", tenant="tn_other", **idp)],
+          note="the same change id exported for another tenant")
+    _case("access-10-other-resource", fam, acc_claim, acc_bind,
+          [_export("idp-other-resource", [access_rec("au_1", "chg-301", "grant", "applied", a1,
+                                                     resource="workspace:all")],
+                   export_id="idp-other-resource", **idp)], note="the role was granted on a wider resource")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,82 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "message id the mail provider returned for the send (synthetic)",
+    "claim_ref": "msg-5521",
+    "mapping": "same_system",
+    "observation_refs": [
+      "msg-5521"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "message-08-other-tenant",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "channel": "email",
+      "content_sha256": "sha256:ad948bf97f360ff5bf09e919647133565860c35ef84b724dd988802404cd6809",
+      "recipient": "dana@northwind.example",
+      "status": "sent"
+    },
+    "event_hash": "sha256:6a7e56d13c0949317dd4e5131df531280d8aac6ba1e0b75e13fa67598188bc8b",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "TK-4410",
+    "provenance": {
+      "channel": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.channel"
+      },
+      "content_sha256": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.body_sha256"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.ticket_id"
+      },
+      "recipient": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.to"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.message_id"
+      },
+      "status": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.status"
+      }
+    },
+    "run_id": "run_message-tk4410",
+    "source_ref": "msg-5521",
+    "tenant": "tn_demo"
+  },
+  "comparator": "message/0.1",
+  "contradictions": [],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [],
+  "family": "message.send",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [
+    "1 export(s) for another tenant or account excluded; nothing from them is used or shown",
+    "no export for this tenant and account was supplied; the outcome is unknown, not negative"
+  ],
+  "observed": null,
+  "reason": "no_export_in_scope",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [],
+  "status": "unknown"
+}

@@ -99,4 +99,4 @@ import { verifyRun } from "@kizari/recorder";
 
 ## Not in this version
 
-Wrappers for the OpenAI and Anthropic JavaScript SDKs, gateway mode, and a background flush timer.
+Wrappers for the OpenAI and Anthropic JavaScript SDKs, gateway mode, a background flush timer, and agent declaration. To declare a TypeScript agent, run `kizari agents declare` from the Python package (see [Agent inventory](../guides/agents.md)).

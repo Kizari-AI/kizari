@@ -182,6 +182,9 @@ class TokenCheck:
     gen_time: str | None = None
     error: str | None = None
     signer: str | None = None
+    #: sha256 of the certificate that signed the token, hex. ``tsa`` is only the label the
+    #: anchor file gives the token; this is who the check found to have signed it.
+    signer_fingerprint: str | None = None
 
 
 def _tlv_at(data: bytes, i: int) -> tuple[int, int, int]:
@@ -282,7 +285,7 @@ def check_token(token_der: bytes, message: bytes, roots: Sequence[Any], *, nonce
         return TokenCheck(tsa, False, error=(str(e) or type(e).__name__).split(": ErrorStack")[0])
     except Exception as e:  # noqa: BLE001 - malformed structures surface as other errors
         return TokenCheck(tsa, False, error=f"{type(e).__name__}: {e}")
-    signer = None
+    signer = fingerprint = None
     try:
         from cryptography import x509
 
@@ -291,9 +294,10 @@ def check_token(token_der: bytes, message: bytes, roots: Sequence[Any], *, nonce
             c = x509.load_der_x509_certificate(der)
             if c.issuer == si.issuer and c.serial_number == si.serial_number:
                 signer = c.subject.rfc4514_string()
+                fingerprint = hashlib.sha256(bytes(der)).hexdigest()
     except Exception:  # noqa: BLE001 - the name is for display only
-        signer = None
-    return TokenCheck(tsa, True, gen_time=_utc(resp.tst_info.gen_time), signer=signer)
+        signer = fingerprint = None
+    return TokenCheck(tsa, True, gen_time=_utc(resp.tst_info.gen_time), signer=signer, signer_fingerprint=fingerprint)
 
 
 def request_timestamp(message: bytes, tsa: TSA, *, transport: Transport | None = None,
@@ -316,14 +320,32 @@ def request_timestamp(message: bytes, tsa: TSA, *, transport: Transport | None =
 
 # ---------------------------------------------------------------------------- anchors
 
+#: The kind of leaf every anchor had before other things than runs were anchored.
+RUN = "run"
+
+
+def subject_leaf_hash(kind: str, subject: str, seq: int, head: str) -> bytes:
+    """The leaf hash of something that is not a run (a policy version, for one).
+
+    It names its kind, so it can never equal the leaf of a run, whatever the run is called.
+    """
+    return _h(b"\x00" + canonical_bytes({"kind": kind, "subject": subject, "seq": seq, "head": head}))
+
+
 @dataclass(frozen=True)
 class Leaf:
+    """One leaf of an anchor's tree. For a run: its id, the sequence number of its latest event
+    and that event's hash. For another ``kind``, ``run_id`` holds the subject's name."""
+
     run_id: str
     seq: int
     head: str
+    kind: str = RUN
 
     def hash(self) -> bytes:
-        return leaf_hash(self.run_id, self.seq, self.head)
+        if self.kind == RUN:
+            return leaf_hash(self.run_id, self.seq, self.head)
+        return subject_leaf_hash(self.kind, self.run_id, self.seq, self.head)
 
 
 @dataclass
@@ -337,22 +359,25 @@ class Anchor:
         return self.record["anchor_id"]
 
     def proof(self, run_id: str) -> dict:
-        idx = next((i for i, lf in enumerate(self.leaves) if lf.run_id == run_id), None)
+        idx = next((i for i, lf in enumerate(self.leaves) if lf.kind == RUN and lf.run_id == run_id), None)
         if idx is None:
             raise KeyError(run_id)
         return proof_for(self.leaves, idx)
 
     def document(self, run_ids: Iterable[str] | None = None) -> dict:
         """The anchor file for some or all of its runs."""
-        ids = [lf.run_id for lf in self.leaves] if run_ids is None else list(run_ids)
+        ids = [lf.run_id for lf in self.leaves if lf.kind == RUN] if run_ids is None else list(run_ids)
         return {"format": FORMAT, "anchor": self.record, "proofs": [self.proof(r) for r in ids]}
 
 
 def proof_for(leaves: Sequence[Leaf], index: int) -> dict:
     hashes = [lf.hash() for lf in leaves]
     lf = leaves[index]
-    return {"run_id": lf.run_id, "seq": lf.seq, "head": lf.head, "leaf_index": index,
-            "path": [p.hex() for p in inclusion_path(index, hashes)]}
+    path = [p.hex() for p in inclusion_path(index, hashes)]
+    if lf.kind == RUN:
+        return {"run_id": lf.run_id, "seq": lf.seq, "head": lf.head, "leaf_index": index, "path": path}
+    # No "run_id" key: nothing that looks for a run's proof can take this one for it.
+    return {"kind": lf.kind, "subject": lf.run_id, "seq": lf.seq, "head": lf.head, "leaf_index": index, "path": path}
 
 
 def create_anchor(leaves: Sequence[Leaf], *, tsas: Sequence[TSA] = DEFAULT_TSAS, transport: Transport | None = None,
@@ -365,9 +390,10 @@ def create_anchor(leaves: Sequence[Leaf], *, tsas: Sequence[TSA] = DEFAULT_TSAS,
     """
     if not leaves:
         raise AnchorError("nothing to anchor")
-    if len({lf.run_id for lf in leaves}) != len(leaves):
+    if len({(lf.kind, lf.run_id) for lf in leaves}) != len(leaves):
         raise AnchorError("one leaf per run")
-    leaves = sorted(leaves, key=lambda lf: lf.run_id)
+    # Runs first, in the order they always had; then the other kinds.
+    leaves = sorted(leaves, key=lambda lf: (lf.kind != RUN, lf.kind, lf.run_id))
     root = merkle_root([lf.hash() for lf in leaves]).hex()
     message = message_for(root)
     stamps, errors = [], []
@@ -439,9 +465,14 @@ def check_anchor(record: Mapping[str, Any], *, roots: Sequence[Any] | None = Non
 
 
 def check_proof(proof: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
-    """Does ``proof`` place its run head in the anchor's tree?"""
+    """Does ``proof`` place its run head (or, with a ``kind``, its subject) in the anchor's tree?"""
     try:
-        leaf = leaf_hash(str(proof["run_id"]), int(proof["seq"]), str(proof["head"]))
+        if "kind" in proof:
+            if proof["kind"] == RUN or "run_id" in proof:
+                return False
+            leaf = subject_leaf_hash(str(proof["kind"]), str(proof["subject"]), int(proof["seq"]), str(proof["head"]))
+        else:
+            leaf = leaf_hash(str(proof["run_id"]), int(proof["seq"]), str(proof["head"]))
         path = [bytes.fromhex(p) for p in proof["path"]]
         got = root_from_path(leaf, int(proof["leaf_index"]), int(record["tree_size"]), path)
         return got is not None and got.hex() == record["merkle_root"]

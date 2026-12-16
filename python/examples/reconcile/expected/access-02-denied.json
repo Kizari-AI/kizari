@@ -1,0 +1,119 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "change id the identity provider returned for the grant (synthetic)",
+    "claim_ref": "chg-301",
+    "mapping": "same_system",
+    "observation_refs": [
+      "chg-301"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "access-02-denied",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "action": "grant",
+      "permission": "billing.viewer",
+      "resource": "workspace:northwind",
+      "status": "ok"
+    },
+    "event_hash": "sha256:97e69f348ef97f457c9e5770a198516528c351de43ee152f20f761aad2a3dbab",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "usr-19",
+    "provenance": {
+      "action": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.action"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.user_id"
+      },
+      "permission": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.role"
+      },
+      "resource": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.resource"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.change_id"
+      },
+      "status": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.status"
+      }
+    },
+    "run_id": "run_access-usr19",
+    "source_ref": "chg-301",
+    "tenant": "tn_demo"
+  },
+  "comparator": "access/0.2",
+  "contradictions": [
+    {
+      "claim_source": {
+        "event_seq": 3,
+        "run_id": "run_access-usr19"
+      },
+      "claimed": "ok",
+      "field": "status",
+      "observed": "denied",
+      "sources": [
+        {
+          "export_id": "idp-denied",
+          "observed_at": "2026-12-01T10:00:04.000000000Z",
+          "record_id": "au_1"
+        }
+      ]
+    }
+  ],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [
+    {
+      "evidence": "unsigned_independent",
+      "export_id": "idp-denied",
+      "exported_at": "2026-12-02T06:00:00.000000000Z",
+      "sha256": "sha256:712f640a70705696c39f34a876570564c2c12dd19c19cd980c71f9d941777fb6",
+      "source": "synthetic-identity-provider",
+      "synthetic": true,
+      "version": "1"
+    }
+  ],
+  "family": "access.change",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [],
+  "observed": {
+    "action": "grant",
+    "permission": "billing.viewer",
+    "principal": "usr-19",
+    "records_for_reference": 1,
+    "resource": "workspace:northwind",
+    "status": "denied"
+  },
+  "reason": "observed_failure",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [
+    {
+      "export_id": "idp-denied",
+      "observed_at": "2026-12-01T10:00:04.000000000Z",
+      "record_id": "au_1"
+    }
+  ],
+  "status": "contradicted"
+}

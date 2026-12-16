@@ -96,7 +96,7 @@ def _rewrite(path, out, *, files=None, edit=None, drop=()):
 ALL_CASES = sorted(p.stem for p in (REC / "cases").glob("*.json"))
 # These two cases test that reconciliation ignores another scope's export. Their exports hold only
 # another tenant's or account's records, so they must never be packaged into a bundle.
-OUT_OF_SCOPE = ["record-06-wrong-tenant", "refund-07-other-account"]
+OUT_OF_SCOPE = ["record-06-wrong-tenant", "refund-07-other-account", "message-08-other-tenant", "access-09-other-tenant"]
 SEALABLE = [c for c in ALL_CASES if c not in OUT_OF_SCOPE]
 
 
@@ -500,7 +500,8 @@ def test_out_of_scope_export_is_never_packaged(tmp_path, case, capsys):
         _rec_bundle(tmp_path / "lib.zip", [case])
     assert not (tmp_path / "lib.zip").exists()
     key = (REC / "runs" / "fixture-key.txt").read_text().strip()
-    run = "record-cus77" if case.startswith("record") else "refund-b2210"
+    run = {"record": "record-cus77", "refund": "refund-b2210", "message": "message-tk4410",
+           "access": "access-usr19"}[case.split("-")[0]]
     out = tmp_path / "cli.zip"
     assert cli_main(["bundle", str(REC / "runs" / run), "--key", key, "--no-anchor",
                      "--reconcile", str(REC / "cases" / f"{case}.json"), "--out", str(out)]) == 1
@@ -746,3 +747,143 @@ def test_ids_with_a_trailing_newline_are_refused(tmp_path):
     with pytest.raises(BundleError, match="finding_id"):
         write_bundle(tmp_path / "b.zip", [_run(REC / "runs" / "refund-b2210")], keys=[KeyInfo(_key(REC))],
                      exhibits=ex, findings=[spec], created_at=T1)
+
+
+# ------------------------------------------------------------------ findings sealed under earlier comparator rules
+
+OLD_ACCESS = FIXTURES / "sealed-access-0.1.zip"
+
+
+def test_bundle_sealed_with_access_0_1_still_verifies():
+    """Sealed by the release that shipped access/0.1 (main c00c244), before access/0.2 changed wording and decisions.
+
+    The fixture cannot be rebuilt with current code, which seals with access/0.2 only. Its first finding
+    (entry without an action) is decided the same by both versions with different wording; the second
+    (opposite action, no permission) is unknown under 0.1 and contradicted under 0.2.
+    """
+    res = verify_bundle(OLD_ACCESS, trusted_keys=[_key(REC)])
+    assert res.ok, res.issues
+    assert res.bundle_hash == "sha256:dcad3aa7382b4e7bf66aceb5747f39fcdf4de81c6754c417a6ff9e4d27a51997"
+    assert [(f.finding_id, f.ok, f.status) for f in res.findings] == [
+        ("access-v01-no-action", True, "unknown"), ("access-v01-no-permission", True, "unknown")]
+    m = _members(OLD_ACCESS)
+    sealed = [json.loads(m[f"findings/{f.finding_id}.json"])["result"] for f in res.findings]
+    assert [(r["comparator"], r["reason"]) for r in sealed] == [
+        ("access/0.1", "observed_action_unrecognised"), ("access/0.1", "permission_absent")]
+    assert "observed action None is neither a grant nor a revoke" in sealed[0]["limitations"]
+    # The reviewer is told that the rules these findings were made with have since been replaced.
+    notes = [i for i in res.issues if i.code == "finding_superseded_rules"]
+    assert len(notes) == 2 and all(i.severity == "warning" for i in notes)
+
+
+def test_the_comparator_name_cannot_buy_a_different_result(tmp_path):
+    """Relabelling a finding to other rules, or to rules no release had, never verifies."""
+    def relabel(name):
+        def edit(m, files):
+            for e in m["findings"]:
+                d = json.loads(files[e["path"]])
+                d["result"]["comparator"] = name
+                files[e["path"]] = canonical_bytes(d)
+                e["sha256"] = sha256_hex(files[e["path"]])
+        return edit
+
+    # A 0.1 finding presented as made with the current rules is recomputed with them. Where the two
+    # versions decide differently it fails; where 0.2 gives the same finding word for word, the
+    # relabelled file is exactly the 0.2 finding and stands as one.
+    res = verify_bundle(_rewrite(OLD_ACCESS, tmp_path / "a.zip", edit=relabel("access/0.2")), trusted_keys=[_key(REC)])
+    assert not res.ok and {f.finding_id: f.problem or None for f in res.findings} == {
+        "access-v01-no-action": None, "access-v01-no-permission": "finding_mismatch"}
+    res = verify_bundle(_rewrite(OLD_ACCESS, tmp_path / "b.zip", edit=relabel("access/9.9")), trusted_keys=[_key(REC)])
+    assert not res.ok and {f.problem for f in res.findings} == {"finding_rule_version"}
+    # A finding the current rules made, presented as a 0.1 finding, is recomputed with 0.1 and differs.
+    spec, exhibits, run_name = _case_inputs("access-01-grant-applied")
+    export = json.loads(exhibits[0].data)
+    export["records"][0]["values"] = {"action": "revoke", "resource": "workspace:northwind", "status": "applied"}
+    b = tmp_path / "new.zip"
+    write_bundle(b, [_run(REC / "runs" / run_name)], keys=[KeyInfo(_key(REC))], case={"id": "KZ-TEST", "title": "x"},
+                 exhibits=[Exhibit(exhibits[0].exhibit_id, json.dumps(export).encode())], findings=[spec],
+                 created_at=T1)
+    new = verify_bundle(b, trusted_keys=[_key(REC)])
+    result = json.loads(_members(b)[f"findings/{spec.finding_id}.json"])["result"]
+    # New findings are sealed with the current rules and carry no superseded note.
+    assert new.ok and (result["comparator"], result["status"]) == ("access/0.2", "contradicted")
+    assert not [i for i in new.issues if i.code == "finding_superseded_rules"]
+    res = verify_bundle(_rewrite(b, tmp_path / "c.zip", edit=relabel("access/0.1")), trusted_keys=[_key(REC)])
+    assert not res.ok and {f.problem for f in res.findings} == {"finding_mismatch"}
+
+
+# ------------------------------------------------------------------ withheld payloads and findings
+
+def test_finding_is_never_computed_from_a_withheld_payload(tmp_path):
+    """The writer computed a finding from a payload it then withheld, so the finding carried its values."""
+    spec, exhibits, run_name = _case_inputs("refund-01-success")
+    run = _run(REC / "runs" / run_name)
+    cited = run.events[spec.input["claim"]["event_seq"]]["payload_hash"]
+    other = next(e["payload_hash"] for e in run.events if e["payload_hash"] != cited)
+
+    def write(path, withheld, findings):
+        return write_bundle(path, [run], keys=[KeyInfo(_key(REC))], case={"id": "KZ-TEST", "title": "x"},
+                            exhibits=exhibits, findings=findings, created_at=T1, withheld=withheld)
+
+    with pytest.raises(BundleError, match="withheld or missing"):
+        write(tmp_path / "a.zip", {cited: "privileged"}, [spec])
+    assert not (tmp_path / "a.zip").exists()
+    # Control: a payload the finding does not read can be withheld, and the finding still recomputes.
+    write(tmp_path / "b.zip", {other: "privileged"}, [spec])
+    res = verify_bundle(tmp_path / "b.zip", trusted_keys=[_key(REC)])
+    assert res.ok and [(f.finding_id, f.ok) for f in res.findings] == [(spec.finding_id, True)]
+    assert run.blobs[other] not in _members(tmp_path / "b.zip").values()
+
+
+def test_authority_finding_needs_every_payload_of_the_run(tmp_path):
+    name = "no-approval"
+    run = _run(AUTH / "runs" / name)
+    spec = FindingSpec("authority.1", KIND_AUTHORITY, {"run_id": run.events[0]["run_id"],
+                                                        "spec": json.loads((AUTH / "refund-spec.json").read_text())})
+    key = PublicKey.from_text((AUTH / "runs" / "fixture-key.txt").read_text().strip())
+    with pytest.raises(BundleError, match="needs every payload of the run"):
+        write_bundle(tmp_path / "a.zip", [run], keys=[KeyInfo(key)], findings=[spec], created_at=T1,
+                     withheld={run.events[0]["payload_hash"]: "privileged"})
+    write_bundle(tmp_path / "b.zip", [run], keys=[KeyInfo(key)], findings=[spec], created_at=T1)
+    assert verify_bundle(tmp_path / "b.zip", trusted_keys=[key]).ok
+
+
+class _Recording(dict):
+    """A payload mapping that records every key read and cannot read ``poison``."""
+
+    def __init__(self, data, poison):
+        super().__init__(data)
+        self.poison, self.reads = poison, []
+
+    def _note(self, key):
+        self.reads.append(key)
+        if key == self.poison:
+            raise OSError("unrelated object is unreadable")
+
+    def __getitem__(self, key):
+        self._note(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self._note(key)
+        return super().get(key, default)
+
+    def items(self):
+        raise AssertionError("the writer must not list every stored payload")
+
+    values = keys = __iter__ = items
+
+
+def test_writer_reads_only_the_payloads_of_the_runs_events(tmp_path):
+    """Sealing a finding listed the whole payload mapping, so one unrelated unreadable object stopped the export."""
+    spec, exhibits, run_name = _case_inputs("refund-01-success")
+    run = _run(REC / "runs" / run_name)
+    stray = _run(REC / "runs" / "record-cus77")
+    poison = next(h for h in stray.blobs if h not in run.blobs)
+    lazy = _Recording({**run.blobs, poison: stray.blobs[poison]}, poison)
+    own = {e["payload_hash"] for e in run.events}
+    write_bundle(tmp_path / "a.zip", [BundleRun(events=run.events, blobs=lazy)], keys=[KeyInfo(_key(REC))],
+                 exhibits=exhibits, findings=[spec], created_at=T1)
+    assert set(lazy.reads) == own and poison not in lazy.reads
+    res = verify_bundle(tmp_path / "a.zip", trusted_keys=[_key(REC)])
+    assert res.ok and [(f.finding_id, f.ok, f.status) for f in res.findings] == [(spec.finding_id, True, "confirmed")]

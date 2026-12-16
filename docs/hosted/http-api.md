@@ -13,6 +13,7 @@ Authentication: `Authorization: Bearer <API key>` on every request. See [Sending
 | `GET /healthz` | none | `{"ok": true}` |
 | `GET /v1/whoami` | any | Which organisation and key the request is using |
 | `POST /v1/events` | any ingest key | Send a batch of events and payloads |
+| `POST /v1/agents` | any ingest key | Declare an agent: its id, version, framework and tool names |
 | `GET /v1/runs/{run_id}` | ingest key, not send only | Summary of a run |
 | `GET /v1/runs/{run_id}/events` | ingest key, not send only | The run's event envelopes, in order. No payloads |
 
@@ -46,6 +47,22 @@ Response:
 
 Sending events that are already stored, byte for byte, is safe and counted under `duplicates`.
 
+### POST /v1/agents
+
+```json
+{"inventory": { "format": "kizari-agent-inventory/1", "agents": [ "..." ], "declared_at": "...", "key_id": "...", "sig": "..." }}
+```
+
+`inventory` is a document as `recorder.declare` or `kizari agents declare` builds it. See [Agent inventory](../guides/agents.md) for the format. A signed document must verify against a signing key registered to your organisation. An organisation that requires signed events also refuses unsigned inventories.
+
+Response:
+
+```json
+{"received": 1, "changed": 1, "not_changed": 0, "hash": "sha256:...", "signed": true}
+```
+
+A send only key gets `{"received": 1}` only. Sending the same document again changes nothing. At most 500 changed documents are kept per organisation in 24 hours.
+
 ### GET /v1/runs/{run_id}
 
 ```json
@@ -78,6 +95,11 @@ Errors are JSON:
 | 409 | `conflict` | Two writers sent the same run at once. Retry |
 | 409 | `not_accepted` | Send only keys get this one answer for every rejection that depends on what is already stored, so the key cannot be used to learn about stored runs. Send the run again from its first event with the same content, or record a new run |
 | 413 | `batch_too_large` | More than 5,000 events |
+| 422 | `bad_inventory` | `POST /v1/agents`: the document is not a valid inventory |
+| 422 | `unknown_key` | `POST /v1/agents`: the inventory is signed with a key that is not registered or was revoked |
+| 422 | `bad_signature` | `POST /v1/agents`: the inventory's signature does not verify |
+| 422 | `unsigned_inventory` | `POST /v1/agents`: this organisation requires signed declarations |
+| 429 | `declaration_limit` | `POST /v1/agents`: 500 changed inventories in 24 hours. Declare again later |
 | 422 | envelope codes | An envelope is malformed. The message names the field |
 | 422 | `bad_blob`, `payload_mismatch` | A payload is not base64, or its bytes do not hash to its key |
 | 422 | `payload_missing` | An event's payload is neither in the batch nor stored |

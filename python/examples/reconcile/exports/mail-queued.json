@@ -1,0 +1,25 @@
+{
+  "export": {
+    "account": "acct_northwind",
+    "export_id": "mail-queued",
+    "exported_at": "2026-12-02T06:00:00Z",
+    "source": "synthetic-mail-provider",
+    "synthetic": true,
+    "tenant": "tn_demo",
+    "version": "1"
+  },
+  "records": [
+    {
+      "object_ref": "TK-4410",
+      "observed_at": "2026-12-01T10:00:06Z",
+      "record_id": "ev_1",
+      "ref": "msg-5521",
+      "values": {
+        "channel": "email",
+        "content_sha256": "sha256:ad948bf97f360ff5bf09e919647133565860c35ef84b724dd988802404cd6809",
+        "recipient": "dana@northwind.example",
+        "status": "queued"
+      }
+    }
+  ]
+}

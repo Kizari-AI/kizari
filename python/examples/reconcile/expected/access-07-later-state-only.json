@@ -1,0 +1,92 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "change id the identity provider returned for the grant (synthetic)",
+    "claim_ref": "chg-301",
+    "mapping": "same_system",
+    "observation_refs": [
+      "chg-301"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "access-07-later-state-only",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "action": "grant",
+      "permission": "billing.viewer",
+      "resource": "workspace:northwind",
+      "status": "ok"
+    },
+    "event_hash": "sha256:97e69f348ef97f457c9e5770a198516528c351de43ee152f20f761aad2a3dbab",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "usr-19",
+    "provenance": {
+      "action": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.action"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.user_id"
+      },
+      "permission": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.role"
+      },
+      "resource": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.resource"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.change_id"
+      },
+      "status": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.status"
+      }
+    },
+    "run_id": "run_access-usr19",
+    "source_ref": "chg-301",
+    "tenant": "tn_demo"
+  },
+  "comparator": "access/0.2",
+  "contradictions": [],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [
+    {
+      "evidence": "unsigned_independent",
+      "export_id": "idp-later-only",
+      "exported_at": "2026-12-02T06:00:00.000000000Z",
+      "sha256": "sha256:fd43c0ae8f495c189064e0fed2b40b3b84b4d7c975be19846ef83146ae886452",
+      "source": "synthetic-identity-provider",
+      "synthetic": true,
+      "version": "1"
+    }
+  ],
+  "family": "access.change",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [
+    "1 other record(s) of usr-19 exist but none is bound to this claim; they neither confirm nor disprove it",
+    "no record bound to 'chg-301' was observed by the cutoff; absence in an export is not a failure"
+  ],
+  "observed": null,
+  "reason": "not_observed_by_cutoff",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [],
+  "status": "unknown"
+}

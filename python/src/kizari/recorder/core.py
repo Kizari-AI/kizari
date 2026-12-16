@@ -68,6 +68,9 @@ class _Item:
     data: bytes
 
 
+MAX_PENDING_DECLARES = 8      # inventories waiting to be delivered; more than that are counted and left out
+
+
 @dataclass
 class _Stop:
     done: threading.Event
@@ -76,6 +79,11 @@ class _Stop:
 @dataclass
 class _Flush:
     done: threading.Event
+
+
+@dataclass
+class _Declare:
+    doc: dict
 
 
 class Run:
@@ -173,6 +181,8 @@ class RecorderStats:
     upload_failures: int = 0
     spilled: int = 0
     sign_failures: int = 0
+    declared: int = 0
+    declare_failures: int = 0
     last_error: str | None = None
 
 
@@ -195,6 +205,13 @@ class Recorder:
     def __post_init__(self) -> None:
         self.fail_closed_tools = frozenset(self.fail_closed_tools)
         self._queue: queue.Queue = queue.Queue()
+        # Inventories have their own small queue and thread: a sink that is slow to take one
+        # must never hold up the events, which are the evidence.
+        self._declares: queue.Queue = queue.Queue(maxsize=MAX_PENDING_DECLARES)
+        self._declare_thread: threading.Thread | None = None
+        self._declare_lock = threading.Lock()
+        self._declares_idle = threading.Event()
+        self._declares_idle.set()
         self._size_lock = threading.Lock()
         self.stats = RecorderStats()
         self._healthy = True
@@ -236,6 +253,66 @@ class Recorder:
         with r._lock:
             r._enqueue("run.start", data, self.actor, None, self.clock())
         return r
+
+    # ------------------------------------------------------------ inventory
+    def declare(self, tools: Any = (), *, framework: str = "") -> dict | None:
+        """Tell the sink which agent this recorder is attached to: its id, version, framework and
+        the names of the tools it is configured with (see :mod:`kizari.inventory`).
+
+        Only this recorder's own agent is declared; nothing is looked up on the machine. The
+        statement is built and signed here, then goes where the runs go on a thread of its own,
+        apart from the one that ships events: a slow or failing delivery takes no room in the
+        event queue and does not delay or drop an event. It never raises into the agent: a sink
+        that takes no inventories, a failed send or too many waiting declarations are counted in
+        ``stats`` and logged. Returns the document, or ``None`` when it could not be built or queued.
+        """
+        from ..inventory import InventoryError, build_inventory, tool_names
+
+        try:
+            doc = build_inventory([{"agent_id": self.agent_id, "agent_version": self.agent_version,
+                                    "framework": framework, "tools": tool_names(tools)}],
+                                  declared_at=self.clock(), signer=self.signer)
+        except (InventoryError, Exception) as exc:  # noqa: BLE001 - declaring must never break the agent
+            self.stats.declare_failures += 1
+            self.stats.last_error = f"declare: {exc}"
+            log.error("kizari: the agent could not be declared: %s", exc)
+            return None
+        with self._declare_lock:
+            try:
+                self._declares.put_nowait(_Declare(doc))
+            except queue.Full:
+                self.stats.declare_failures += 1
+                log.warning("kizari: %d agent inventories are still waiting to be delivered; this one was not queued",
+                            MAX_PENDING_DECLARES)
+                return None
+            self._declares_idle.clear()
+            if self._declare_thread is None or not self._declare_thread.is_alive():
+                self._declare_thread = threading.Thread(target=self._work_declares, name="kizari-declare", daemon=True)
+                self._declare_thread.start()
+        return doc
+
+    def _work_declares(self) -> None:
+        while True:
+            with self._declare_lock:
+                try:
+                    item = self._declares.get_nowait()
+                except queue.Empty:
+                    self._declare_thread = None
+                    self._declares_idle.set()
+                    return
+            self._send_inventory(item.doc)
+
+    def _send_inventory(self, doc: dict) -> None:
+        send = getattr(self.sink, "declare", None)
+        try:
+            if send is None:
+                raise RuntimeError(f"{type(self.sink).__name__} does not take agent inventories")
+            send(doc)
+            self.stats.declared += 1
+        except Exception as exc:  # noqa: BLE001 - an inventory is a courtesy to the store, not evidence
+            self.stats.declare_failures += 1
+            self.stats.last_error = f"declare: {type(exc).__name__}: {exc}"
+            log.warning("kizari: the agent inventory was not delivered: %s", exc)
 
     # ------------------------------------------------------------ health
     def _has_room(self, n: int) -> bool:
@@ -330,17 +407,24 @@ class Recorder:
                 log.error("kizari: spill failed: %s", exc)
 
     def flush(self, timeout: float | None = 10.0) -> bool:
+        """Ship what is queued. The answer is about events; declarations still on their way get
+        whatever is left of ``timeout`` and do not change it."""
+        start = time.monotonic()
         done = threading.Event()
         self._queue.put(_Flush(done))
-        return done.wait(timeout)
+        ok = done.wait(timeout)
+        self._declares_idle.wait(None if timeout is None else max(0.0, timeout - (time.monotonic() - start)))
+        return ok
 
     def shutdown(self, timeout: float | None = 10.0) -> None:
         if self._stopped:
             return
         self._stopped = True
+        start = time.monotonic()
         done = threading.Event()
         self._queue.put(_Stop(done))
         done.wait(timeout)
+        self._declares_idle.wait(None if timeout is None else max(0.0, timeout - (time.monotonic() - start)))
 
 
 # ---------------------------------------------------------------- module state

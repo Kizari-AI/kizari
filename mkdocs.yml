@@ -68,6 +68,8 @@ nav:
       - Authority checks: guides/authority.md
       - Reconciliation: guides/reconcile.md
       - Harm predicates: guides/harm.md
+      - Policies: guides/policies.md
+      - Agent inventory: guides/agents.md
       - Investigation reports: guides/reports.md
   - Hosted Kizari:
       - Overview and plans: hosted/overview.md

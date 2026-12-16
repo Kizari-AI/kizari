@@ -264,7 +264,14 @@ def write_bundle(
         views = {}
         for r in runs:
             rid = r.events[0]["run_id"]
-            views[rid] = RunView(r.events, r.blobs, _run_evidence(r, key_map, withheld))
+            # A finding is computed from what the bundle will hold, never from a payload that is
+            # withheld from it: its values would reach the reader inside the finding, and the
+            # verifier could not recompute it.
+            # Only this run's own payloads, as selected and hash checked above, are used: nothing
+            # else in the caller's mapping is read or listed.
+            kept = {e["payload_hash"]: blobs[e["payload_hash"]] for e in r.events if e["payload_hash"] in blobs
+                    and e["payload_hash"] not in withheld}
+            views[rid] = RunView(r.events, kept, _run_evidence(r, key_map, withheld, kept))
         try:
             exhibit_entries, finding_entries = pack(list(exhibits), list(findings), views, created_at,
                                                     list(prior), files)
@@ -312,10 +319,14 @@ def write_bundle(
     return bundle_hash
 
 
-def _run_evidence(r: BundleRun, key_map: Mapping[str, PublicKey], withheld: Mapping[str, str]) -> str:
-    """The run's evidence class, decided the way :func:`verify_bundle` decides it."""
+def _run_evidence(r: BundleRun, key_map: Mapping[str, PublicKey], withheld: Mapping[str, str],
+                  payloads: Mapping[str, bytes] | None = None) -> str:
+    """The run's evidence class, decided the way :func:`verify_bundle` decides it.
+
+    ``payloads`` are the run's payloads the bundle holds; without them the run's own mapping is read."""
     signed = all(e.get("sig") for e in r.events)
-    res = verify_run(list(r.events), keys=key_map, payloads=r.blobs, require_signatures=signed,
+    res = verify_run(list(r.events), keys=key_map, payloads=r.blobs if payloads is None else payloads,
+                     require_signatures=signed,
                      require_complete=False)
     errors = [i for i in res.issues if i.severity == ERROR and not (
         i.code == "payload_missing" and i.index is not None and r.events[i.index].get("payload_hash") in withheld)]

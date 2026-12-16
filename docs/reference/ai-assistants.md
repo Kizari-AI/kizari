@@ -22,7 +22,7 @@ Read https://docs.kizari.us/llms-full.txt first and use only the APIs documented
 there. Follow the page "Integration guide" step by step.
 
 Rules:
-- Use the package `kizari` (Python) or `@kizari/recorder` (TypeScript), version 0.1.1 or later.
+- Use the package `kizari` (Python) or `@kizari/recorder` (TypeScript), version 0.2.0 or later.
 - Initialise the recorder once at process start.
 - Open one run per unit of work (one request, ticket or job) and store the run id
   with our own record of that work.
@@ -47,5 +47,6 @@ and anything in the agent that you could not record and why.
 - `kizari keygen` takes the output file as an argument and prints the public key: `kizari keygen agent.key > agent.pub`.
 - The command line tool is in the Python package only.
 - `kizari replay` and `kizari sign` are not in the open package.
+- Declaring the agent is `recorder.declare(tools=..., framework=...)` on the recorder that `kizari.init` returns, or `kizari agents declare` from a terminal. It needs `kizari` 0.2.0 or later and is Python only. It is optional and lists names only; it is not a scan of the machine.
 - The npm package is `@kizari/recorder`. An older placeholder named `kizari-npm` is not the recorder.
 - Hosted ingest is `https://api.kizari.us`. The Workbench is `https://app.kizari.us`.

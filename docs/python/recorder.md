@@ -108,6 +108,14 @@ kizari.record_approval(
 
 `decision` must be `"approved"` or `"rejected"`. `approver` should be `human:<id>` when a person answered and `policy:<name>` for an automated rule. An approver without a prefix is recorded as `human:<approver>`.
 
+## Declaring the agent
+
+```python
+recorder.declare(tools=my_tools, framework="langgraph")
+```
+
+Optional. It sends a small signed statement of this recorder's agent id, version, framework and tool names through the sink, so hosted Kizari can list the agent before it has recorded a run. It holds no run data, never raises, and is delivered apart from the events, so it cannot hold them up. See [Agent inventory](../guides/agents.md).
+
 ## Sinks
 
 | Sink | Use |

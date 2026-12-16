@@ -4,6 +4,10 @@
 * FileSink: append-only ``<dir>/<run_id>/events.jsonl`` plus ``blobs/``
 * HttpSink: batched POST to the Kizari ingest API (F6)
 
+Each sink also takes an agent inventory (``declare``, :mod:`kizari.inventory`):
+MemorySink keeps it, FileSink writes ``<dir>/agents/<hash>.json``, HttpSink posts
+it to ``{url}/v1/agents``. A custom sink without ``declare`` simply gets none.
+
 Ingest protocol v0 (subject to F6): ``POST {url}/v1/events`` with JSON
 ``{"events": [...], "blobs": {"sha256:<hex>": "<base64>"}}`` and header
 ``Authorization: Bearer <api key>``. 2xx means stored. The server rejects
@@ -33,7 +37,12 @@ class MemorySink:
         self.runs: dict[str, list[dict]] = defaultdict(list)
         self.blobs: dict[str, bytes] = {}
         self.batches = 0
+        self.inventories: list[dict] = []
         self._lock = threading.Lock()
+
+    def declare(self, inventory: dict) -> None:
+        with self._lock:
+            self.inventories.append(dict(inventory))
 
     def write(self, events: list[dict], blobs: Mapping[str, bytes]) -> None:
         with self._lock:
@@ -46,6 +55,13 @@ class MemorySink:
 class FileSink:
     def __init__(self, directory: str | Path):
         self.dir = Path(directory)
+
+    def declare(self, inventory: dict) -> None:
+        from ..inventory import inventory_hash
+
+        d = self.dir / "agents"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / (inventory_hash(inventory).split(":", 1)[1] + ".json")).write_bytes(canonical_bytes(inventory) + b"\n")
 
     def write(self, events: list[dict], blobs: Mapping[str, bytes]) -> None:
         by_run: dict[str, list[dict]] = defaultdict(list)
@@ -82,6 +98,7 @@ class HttpSink:
             if not url:
                 raise RuntimeError("no ingest address: set KIZARI_INGEST_URL or run `kizari login`")
         self.url = url.rstrip("/") + "/v1/events"
+        self.agents_url = url.rstrip("/") + "/v1/agents"
         self.api_key = api_key
         self.timeout = timeout
 
@@ -92,6 +109,13 @@ class HttpSink:
         }).encode()
         req = urllib.request.Request(self.url, data=body, method="POST", headers={
             "Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 - fixed scheme from config
+            if resp.status // 100 != 2:
+                raise RuntimeError(f"ingest returned {resp.status}")
+
+    def declare(self, inventory: dict) -> None:
+        req = urllib.request.Request(self.agents_url, data=json.dumps({"inventory": inventory}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 - fixed scheme from config
             if resp.status // 100 != 2:
                 raise RuntimeError(f"ingest returned {resp.status}")

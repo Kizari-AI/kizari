@@ -15,7 +15,7 @@ from typing import Any
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 # ---------------------------------------------------------------------------- minimal DER
@@ -98,6 +98,7 @@ CONTENT_TYPE = "1.2.840.113549.1.9.3"
 MESSAGE_DIGEST = "1.2.840.113549.1.9.4"
 SIGNING_CERT_V2 = "1.2.840.113549.1.9.16.2.47"
 ECDSA_SHA256 = "1.2.840.10045.4.3.2"
+RSA_SHA256 = "1.2.840.113549.1.1.11"
 POLICY = "1.3.6.1.4.1.99999.1"  # private test arc
 
 
@@ -119,12 +120,17 @@ class FakeTSA:
     ``clock`` sets genTime; ``tamper`` corrupts answers to test the checks.
     """
 
-    def __init__(self, name: str = "Kizari Test TSA", *, clock: dt.datetime | None = None):
+    def __init__(self, name: str = "Kizari Test TSA", *, clock: dt.datetime | None = None, algorithm: str = "ec"):
         start = dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc)
         end = dt.datetime(2120, 1, 1, tzinfo=dt.timezone.utc)
-        self.root_key = ec.generate_private_key(ec.SECP256R1())
-        self.ca_key = ec.generate_private_key(ec.SECP256R1())
-        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.algorithm = algorithm  # "rsa" signs like the public authorities do (PKCS #1 v1.5, SHA-256)
+
+        def new_key():
+            if algorithm == "rsa":
+                return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            return ec.generate_private_key(ec.SECP256R1())
+
+        self.root_key, self.ca_key, self.key = new_key(), new_key(), new_key()
 
         def cert(subject, issuer, pub, signer, *, ca: bool, eku: bool = False):
             b = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(pub)
@@ -199,14 +205,13 @@ class FakeTSA:
             _seq(_oid(SIGNING_CERT_V2), _set(ess)),
         ]
         signed_attrs = _set(*attrs)
-        sig = self.key.sign(signed_attrs, ec.ECDSA(hashes.SHA256()))
-        if self.tamper == "signature":
-            sig = self.root_key.sign(signed_attrs, ec.ECDSA(hashes.SHA256()))
+        how = (padding.PKCS1v15(), hashes.SHA256()) if self.algorithm == "rsa" else (ec.ECDSA(hashes.SHA256()),)
+        sig = (self.root_key if self.tamper == "signature" else self.key).sign(signed_attrs, *how)
         issuer_der = self.cert.issuer.public_bytes()
         signer_info = _seq(
             _int(1), _seq(issuer_der, _int(self.cert.serial_number)), _alg(SHA256),
             b"\xa0" + signed_attrs[1:],  # [0] IMPLICIT SET OF Attribute
-            _alg(ECDSA_SHA256), _octets(sig))
+            _alg(RSA_SHA256 if self.algorithm == "rsa" else ECDSA_SHA256), _octets(sig))
         signed_data = _seq(
             _int(3), _set(_alg(SHA256)), _seq(_oid(TST_INFO), _explicit(0, _octets(tst))),
             _tlv(0xA0, b"".join(self._cert_order(cert_der, ca_der))), _set(signer_info))

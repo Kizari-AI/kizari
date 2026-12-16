@@ -1,0 +1,1 @@
+{"args":{"resource":"workspace:northwind","role":"billing.viewer","user_id":"usr-19"},"tool":"grant_role"}

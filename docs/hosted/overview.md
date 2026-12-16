@@ -10,6 +10,9 @@ Recording to files and verifying never need an account. Hosted Kizari is for whe
 | Where runs live | Your disks | An evidence store that checks every batch on arrival: chain, payload hashes and signatures against the keys you registered |
 | Anchoring | When you run `kizari anchor` or `kizari bundle` | Every run with new events, once an hour |
 | Review | Command line and JSON | The Workbench: timelines, filters, integrity status, cases, run comparison |
+| Policies | Policy files you keep yourself, checked with `kizari policy verify` | A policy registry with version history, timestamped with the hourly anchor |
+| Monitoring | Not included | Every arriving run is held against your policy checks. Flags, record health notices (a run that no longer verifies, an agent that stopped sending records) and an Agents page |
+| Alerts | Not included | In the Workbench on every plan. Email summaries from the Starter plan up |
 | Replay | Not included | Agent-free replay of a recorded decision, on your own model key |
 | Reports | Verify only | Signed investigation reports from Kizari |
 
@@ -28,7 +31,7 @@ An organisation holds your runs, cases, keys and members. One person can belong 
 
 ## Plans
 
-The Free plan includes 5,000 runs a month with 7 days of retention.
+The Free plan includes 5,000 runs a month with 7 days of retention. A run that a policy check flagged is not kept longer on the Free plan; paid plans keep flagged runs until they are released. On the Free plan flags and record health notices show in the Workbench only; email alerts start with the Starter plan.
 
 Paid plans raise the monthly runs and the retention period and add anchoring options, legal hold and investigations. The current comparison is at [kizari.us/pricing](https://kizari.us/pricing/). Usage for the month is shown in the Workbench under Settings, Plan.
 

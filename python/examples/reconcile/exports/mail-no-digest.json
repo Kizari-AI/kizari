@@ -1,0 +1,24 @@
+{
+  "export": {
+    "account": "acct_northwind",
+    "export_id": "mail-no-digest",
+    "exported_at": "2026-12-02T06:00:00Z",
+    "source": "synthetic-mail-provider",
+    "synthetic": true,
+    "tenant": "tn_demo",
+    "version": "1"
+  },
+  "records": [
+    {
+      "object_ref": "TK-4410",
+      "observed_at": "2026-12-01T10:00:20Z",
+      "record_id": "ev_1",
+      "ref": "msg-5521",
+      "values": {
+        "channel": "email",
+        "recipient": "dana@northwind.example",
+        "status": "delivered"
+      }
+    }
+  ]
+}

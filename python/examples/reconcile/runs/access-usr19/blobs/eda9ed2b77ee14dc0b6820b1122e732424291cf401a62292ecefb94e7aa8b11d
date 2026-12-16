@@ -1,0 +1,1 @@
+{"result":{"action":"grant","change_id":"chg-301","resource":"workspace:northwind","role":"billing.viewer","status":"ok","user_id":"usr-19"},"tool":"grant_role"}

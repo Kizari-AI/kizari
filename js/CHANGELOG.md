@@ -1,5 +1,9 @@
 # Changelog: @kizari/recorder (TypeScript)
 
+## 0.2.0 (2026-12-16)
+
+- No changes to the recorder. The version moves with the Python package, which adds agent inventories and policy checks in 0.2.0.
+
 ## 0.1.1 (2026-12-14)
 
 - README: hosted Kizari is no longer described as invitation only. There is a free plan at https://app.kizari.us, and the ingest address for `HttpSink` is `https://api.kizari.us`.

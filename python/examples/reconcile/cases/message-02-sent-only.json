@@ -1,0 +1,34 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "message id the mail provider returned for the send (synthetic)",
+    "claim_ref": "msg-5521",
+    "observation_refs": [
+      "msg-5521"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "message-02-sent-only",
+  "claim": {
+    "account": "acct_northwind",
+    "event_seq": 3,
+    "fields": {
+      "channel": "result.channel",
+      "content_sha256": "result.body_sha256",
+      "object_ref": "result.ticket_id",
+      "recipient": "result.to",
+      "source_ref": "result.message_id",
+      "status": "result.status"
+    },
+    "key": "../runs/fixture-key.txt",
+    "run": "../runs/message-tk4410",
+    "tenant": "tn_demo"
+  },
+  "cutoff": "2026-12-02T00:00:00Z",
+  "exports": [
+    "../exports/mail-sent.json"
+  ],
+  "family": "message.send",
+  "note": "handed off by the provider; no delivery record by the cutoff",
+  "synthetic": true
+}

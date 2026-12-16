@@ -1,0 +1,32 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "change id the identity provider returned for the grant (synthetic)",
+    "claim_ref": "chg-301",
+    "observation_refs": [
+      "chg-301"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "access-05-missing-export",
+  "claim": {
+    "account": "acct_northwind",
+    "event_seq": 3,
+    "fields": {
+      "action": "result.action",
+      "object_ref": "result.user_id",
+      "permission": "result.role",
+      "resource": "result.resource",
+      "source_ref": "result.change_id",
+      "status": "result.status"
+    },
+    "key": "../runs/fixture-key.txt",
+    "run": "../runs/access-usr19",
+    "tenant": "tn_demo"
+  },
+  "cutoff": "2026-12-02T00:00:00Z",
+  "exports": [],
+  "family": "access.change",
+  "note": "no audit export supplied",
+  "synthetic": true
+}

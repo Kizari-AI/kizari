@@ -13,7 +13,7 @@ Before the first signed run arrives, the agent's public signing key must be regi
 ## From a terminal: login and push
 
 ```bash
-python -m pip install "kizari>=0.1.1"   # 0.1.0 has no browser login and no --signing-key
+python -m pip install "kizari>=0.2.0"   # 0.1.0 has no browser login; 0.2.0 adds kizari agents declare
 kizari login --signing-key agent.pub    # opens the browser: sign in or sign up, pick or name your organisation, approve
 kizari whoami                           # organisation, key prefix and role
 kizari push runs/<run_id>               # upload runs recorded to files (safe to repeat)

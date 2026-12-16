@@ -185,6 +185,11 @@ def push_run(creds: Credentials, run_dir: str | Path) -> dict:
     return {"run_id": events[0]["run_id"], "events": sent, **({"server": result} if result else {})}
 
 
+def push_inventory(creds: Credentials, inventory: dict) -> dict:
+    """Send an agent inventory (:mod:`kizari.inventory`) to the hosted store."""
+    return _request("POST", creds.url + "/v1/agents", creds.api_key, {"inventory": inventory}) or {}
+
+
 def read_key_interactively(stdin: bool) -> str:
     if stdin:
         key = sys.stdin.readline().strip()

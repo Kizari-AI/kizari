@@ -2,7 +2,7 @@
 
 Tamper-evident records of AI agent runs: the event format, the recorder, the hash chain, the offline verifier, evidence bundles, trace importers, and the open checks for authority and reconciliation findings. Licensed under Apache 2.0 by Mizuki Labs, Inc.
 
-Status: 0.1.1, alpha. Formats are versioned (event schema 0.1, bundle formats 0.1 and 0.2, `kizari-anchor/0.1`, `kizari.finding/0.1`); see `CHANGELOG.md` for what changes between releases.
+Status: 0.2.0, alpha. Formats are versioned (event schema 0.1, bundle formats 0.1 and 0.2, `kizari-anchor/0.1`, `kizari.finding/0.1`); see `CHANGELOG.md` for what changes between releases.
 
 What is open and what is hosted: everything in this package runs on your machine with no Kizari account. The only network calls are to public timestamp authorities when you anchor (`kizari anchor`, and `kizari bundle` unless you pass `--no-anchor`). Sending runs to the hosted Kizari evidence store (`kizari login`, `whoami`, `push` and `HttpSink`) is optional and has a free plan: `kizari login` signs you up in the browser, or go to https://app.kizari.us. The package never contacts Kizari unless you log in or configure `HttpSink`, and it collects no usage data. Replay, report drafting and the Workbench are hosted services and are not part of this package.
 
@@ -375,10 +375,12 @@ The matcher core does not branch on the kind of action. Family comparators handl
 
 * `money.refund` compares status, amount in integer minor units and an explicit currency. Unlike currencies are never compared by amount.
 * `record.update` compares the written value at the linked revision. The record must be named on both the claim and the bound observation. A later revision is reported as later state and never disproves a historical write, and in the same id space only the signed revision itself can confirm or contradict the write, whatever history the export holds. 
+* `message.send` compares the status, the recipient and, when both sides carry one, the channel and a digest of the content. A provider's `sent` confirms a handoff only, a bounce contradicts, and message text is never read or put in a finding.
+* `access.change` compares a grant or revoke of one permission for one principal. The principal must be named on both sides. A different permission, resource or action contradicts the claim; a later reversal is reported as later state.
 
 Adapters that fetch exports from real systems are not part of this package.
 
-Recompute the shipped synthetic examples (10 refund cases and 7 record cases) and compare them with the expected findings (from this package's directory):
+Recompute the shipped synthetic examples (10 refund, 7 record, 10 message and 10 access cases) and compare them with the expected findings (from this package's directory):
 
 ```
 kizari reconcile examples/reconcile/cases/*.json --check examples/reconcile/expected

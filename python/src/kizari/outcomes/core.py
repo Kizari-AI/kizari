@@ -159,6 +159,12 @@ def reconcile(claim: Claim, exports: list[Export] | None, binding: Binding, cuto
                    " assumed")
     cmp = comparator.compare(claim, at_last[0], bound, related)
     f.observed = cmp.observed
+    # Records outside the binding that the comparison speaks of are cited too, marked as such.
+    known = {(c["export_id"], c["record_id"]) for c in f.sources}
+    for o in cmp.also_cited:
+        if (o.export_id, o.record_id) not in known:
+            known.add((o.export_id, o.record_id))
+            f.sources.append({**o.cite(), "role": "related_not_bound"})
     for c in cmp.contradictions:
         f.contradictions.append({**c, "claim_source": {"run_id": claim.run_id, "event_seq": claim.event_seq}})
     return end(cmp.status, cmp.reason, *cmp.limitations)

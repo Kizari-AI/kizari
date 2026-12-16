@@ -1,0 +1,1 @@
+{"content":[{"input":{"channel":"email","ticket_id":"TK-4410","to":"dana@northwind.example"},"name":"send_message","type":"tool_use"}]}

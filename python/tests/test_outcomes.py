@@ -40,6 +40,26 @@ EXPECTED = {
     "record-05-later-overwrite-with-history": (CONFIRMED, "write_observed_at_revision"),
     "record-06-wrong-tenant": (UNKNOWN, "no_export_in_scope"),
     "record-07-ambiguous-binding": (UNRESOLVED, "binding_ambiguous"),
+    "message-01-delivered": (CONFIRMED, "observed_delivered"),
+    "message-02-sent-only": (CONFIRMED, "observed_sent"),
+    "message-03-bounced": (CONTRADICTED, "observed_failure"),
+    "message-04-queued": (PENDING, "observed_pending"),
+    "message-05-missing-export": (UNKNOWN, "missing_export"),
+    "message-06-other-recipient": (CONTRADICTED, "field_mismatch"),
+    "message-07-other-content": (CONTRADICTED, "field_mismatch"),
+    "message-08-other-tenant": (UNKNOWN, "no_export_in_scope"),
+    "message-09-repeated-webhook": (CONFIRMED, "observed_delivered"),
+    "message-10-no-digest": (CONFIRMED, "observed_delivered"),
+    "access-01-grant-applied": (CONFIRMED, "change_observed"),
+    "access-02-denied": (CONTRADICTED, "observed_failure"),
+    "access-03-broader-permission": (CONTRADICTED, "field_mismatch"),
+    "access-04-awaiting-approval": (PENDING, "observed_pending"),
+    "access-05-missing-export": (UNKNOWN, "missing_export"),
+    "access-06-later-revoked": (CONFIRMED, "change_observed"),
+    "access-07-later-state-only": (UNKNOWN, "not_observed_by_cutoff"),
+    "access-08-other-principal": (CONTRADICTED, "bound_to_other_object"),
+    "access-09-other-tenant": (UNKNOWN, "no_export_in_scope"),
+    "access-10-other-resource": (CONTRADICTED, "field_mismatch"),
 }
 
 
@@ -66,7 +86,7 @@ def test_documented_command_recomputes_both_families(capsys):
     assert cli_main(["reconcile", *map(str, CASES), "--check", str(EXAMPLES / "expected")]) == 0
     out = capsys.readouterr().out
     assert out.count("same as expected") == len(CASES)
-    assert "refund-" in out and "record-" in out
+    assert all(f"{family}-" in out for family in ("refund", "record", "message", "access"))
 
 
 def test_check_fails_on_a_changed_expectation(tmp_path, capsys):
@@ -302,7 +322,8 @@ def test_times_without_an_offset_are_refused():
 
 def test_core_has_no_family_specific_code():
     src = (Path(__file__).resolve().parents[1] / "src" / "kizari" / "outcomes" / "core.py").read_text().lower()
-    for word in ("refund", "money", "amount", "currency", "record.update", "revision", "stripe", "processor"):
+    for word in ("refund", "money", "amount", "currency", "record.update", "revision", "stripe", "processor",
+                 "message", "recipient", "delivered", "access.change", "permission", "grant", "revoke", "principal"):
         assert word not in src, word
 
 
@@ -841,3 +862,469 @@ def test_cross_system_basis_must_be_text_through_the_api(basis):
 
 def test_text_basis_and_same_id_controls_still_confirm():
     test_refund_declared_mapping_with_basis_still_confirms()
+
+
+# ------------------------------------------------------------------ message.send and access.change
+
+def _values(case: str, **changes):
+    """The example's inputs with the bound records' values changed (None removes a key)."""
+    doc, claim, exports, binding, cutoff = _inputs(EXAMPLES / "cases" / f"{case}.json")
+    out = []
+    for e in exports:
+        recs = []
+        for r in e.records:
+            v = {**r.values, **changes}
+            recs.append(dataclasses.replace(r, values={k: x for k, x in v.items() if x is not None}))
+        out.append(dataclasses.replace(e, records=tuple(recs)))
+    return doc, claim, out, binding, cutoff
+
+
+def _judge(doc, claim, exports, binding, cutoff):
+    return reconcile(claim, exports, binding, cutoff, comparator_for(doc["family"]), case=doc["case"])
+
+
+def test_message_and_access_claims_are_identical_across_their_cases():
+    for prefix, asserted in (
+            ("message-", {"status": "sent", "recipient": "dana@northwind.example", "channel": "email"}),
+            ("access-", {"action": "grant", "permission": "billing.viewer", "resource": "workspace:northwind"})):
+        claims = {json.dumps(run_case(c).as_dict()["claim"], sort_keys=True) for c in CASES if c.stem.startswith(prefix)}
+        assert len(claims) == 1, prefix
+        claim = json.loads(claims.pop())
+        assert claim["evidence"] == "signed"
+        assert {k: claim["asserted"][k] for k in asserted} == asserted
+
+
+def test_message_findings_never_carry_message_text():
+    """Content is compared by digest only; a finding holds no body, subject or other message text."""
+    for c in CASES:
+        if c.stem.startswith("message-"):
+            text = finding_json(run_case(c))
+            assert "Your refund" not in text and "body" not in json.loads(text)["claim"]["asserted"]
+
+
+def test_message_recipient_that_differs_only_in_case_is_the_same_address():
+    f = _judge(*_values("message-01-delivered", recipient="Dana@Northwind.Example"))
+    assert (f.status, f.reason) == (CONFIRMED, "observed_delivered")
+    assert any("only in letter case" in x for x in f.limitations)
+    g = _judge(*_values("message-01-delivered", recipient="dana@northwind.example.attacker.test"))
+    assert (g.status, g.reason) == (CONTRADICTED, "field_mismatch")
+
+
+def test_message_without_an_observed_recipient_confirms_nothing_but_a_bounce_still_contradicts():
+    f = _judge(*_values("message-01-delivered", recipient=None))
+    assert (f.status, f.reason) == (UNKNOWN, "recipient_absent")
+    assert any("names no recipient" in x for x in f.limitations)
+    g = _judge(*_values("message-03-bounced", recipient=None))
+    assert (g.status, g.reason) == (CONTRADICTED, "observed_failure")
+
+
+def test_message_claimed_delivered_is_pending_while_only_a_handoff_is_observed():
+    doc, claim, exports, binding, cutoff = _inputs(EXAMPLES / "cases" / "message-02-sent-only.json")
+    claim = dataclasses.replace(claim, asserted={**claim.asserted, "status": "delivered"})
+    f = _judge(doc, claim, exports, binding, cutoff)
+    assert (f.status, f.reason) == (PENDING, "delivery_not_observed")
+
+
+def test_message_failure_and_mismatch_are_both_reported():
+    f = _judge(*_values("message-03-bounced", recipient="someone.else@example.test"))
+    assert (f.status, f.reason) == (CONTRADICTED, "observed_failure")
+    assert sorted(c["field"] for c in f.contradictions) == ["recipient", "status"]
+
+
+@pytest.mark.parametrize("status,expected", [("opened", UNKNOWN), ("", UNKNOWN), ("deferred", PENDING),
+                                             ("suppressed", CONTRADICTED)])
+def test_message_statuses(status, expected):
+    assert _judge(*_values("message-02-sent-only", status=status)).status == expected
+
+
+def test_message_claim_that_is_not_a_send_is_unknown():
+    doc, claim, exports, binding, cutoff = _inputs(EXAMPLES / "cases" / "message-01-delivered.json")
+    claim = dataclasses.replace(claim, asserted={**claim.asserted, "status": "draft_saved"})
+    f = _judge(doc, claim, exports, binding, cutoff)
+    assert (f.status, f.reason) == (UNKNOWN, "claim_not_a_send")
+
+
+def test_message_export_with_a_malformed_digest_or_non_text_recipient_is_refused(tmp_path):
+    root = _copy_examples(tmp_path)
+    p = root / "exports" / "mail-delivered.json"
+    doc = json.loads(p.read_text())
+    for key, bad in (("content_sha256", "ad948b"), ("content_sha256", "sha256:" + "G" * 64), ("recipient", 7)):
+        broken = json.loads(json.dumps(doc))
+        broken["records"][0]["values"][key] = bad
+        p.write_text(json.dumps(broken))
+        with pytest.raises(OutcomeError, match=key):
+            run_case(root / "cases" / "message-01-delivered.json")
+
+
+def test_access_revoke_is_confirmed_and_a_grant_in_its_place_contradicts():
+    doc, claim, exports, binding, cutoff = _values("access-01-grant-applied", action="revoked")
+    revoke = dataclasses.replace(claim, asserted={**claim.asserted, "action": "revoke"})
+    f = _judge(doc, revoke, exports, binding, cutoff)
+    assert (f.status, f.reason) == (CONFIRMED, "change_observed")
+    g = _judge(doc, claim, exports, binding, cutoff)  # the claim says grant, the entry says revoke
+    assert (g.status, g.reason) == (CONTRADICTED, "field_mismatch")
+    assert [c["field"] for c in g.contradictions] == ["action"]
+
+
+def test_access_claim_with_an_action_that_is_neither_grant_nor_revoke_is_refused():
+    comp = comparator_for("access.change")
+    with pytest.raises(OutcomeError, match="grant or a revoke"):
+        comp.normalise_claim({"action": "review", "permission": "billing.viewer"})
+    with pytest.raises(OutcomeError, match="permission"):
+        comp.normalise_claim({"action": "grant", "permission": ""})
+
+
+@pytest.mark.parametrize("changes,status,reason", [
+    ({"action": "reviewed"}, UNKNOWN, "observed_action_unrecognised"),
+    ({"permission": None}, UNKNOWN, "permission_absent"),
+    ({"status": "expired"}, UNKNOWN, "observed_status_unrecognised"),
+    ({"status": None}, UNKNOWN, "observed_status_unrecognised"),
+    ({"status": "rolled_back"}, CONTRADICTED, "observed_failure"),
+    ({"permission": "Billing.Viewer"}, CONTRADICTED, "field_mismatch"),  # compared as written
+])
+def test_access_observed_values(changes, status, reason):
+    f = _judge(*_values("access-01-grant-applied", **changes))
+    assert (f.status, f.reason) == (status, reason)
+
+
+def test_access_resource_named_on_one_side_only_is_a_stated_gap_not_a_match():
+    f = _judge(*_values("access-01-grant-applied", resource=None))
+    assert f.status == CONFIRMED and any("resource is named on only one side" in x for x in f.limitations)
+
+
+def test_access_needs_the_principal_on_both_sides():
+    doc, claim, exports, binding, cutoff = _inputs(EXAMPLES / "cases" / "access-01-grant-applied.json")
+    bare = [dataclasses.replace(e, records=tuple(dataclasses.replace(r, object_ref=None) for r in e.records))
+            for e in exports]
+    f = _judge(doc, claim, bare, binding, cutoff)
+    assert (f.status, f.reason) == (UNKNOWN, "object_not_identified")
+    g = _judge(doc, dataclasses.replace(claim, object_ref=None), exports, binding, cutoff)
+    assert (g.status, g.reason) == (UNKNOWN, "object_not_identified")
+
+
+def test_access_later_revoke_of_another_permission_is_not_mentioned():
+    doc, claim, exports, binding, cutoff = _inputs(EXAMPLES / "cases" / "access-06-later-revoked.json")
+    other = [dataclasses.replace(e, records=tuple(
+        dataclasses.replace(r, values={**r.values, "permission": "support.agent"}) if r.ref == "chg-340" else r
+        for r in e.records)) for e in exports]
+    f = _judge(doc, claim, other, binding, cutoff)
+    assert f.status == CONFIRMED and not any("later entry" in x for x in f.limitations)
+
+
+def test_new_families_use_the_same_finding_format():
+    keys = {c.stem.split("-")[0]: set(run_case(c).as_dict()) for c in CASES}
+    assert len({frozenset(v) for v in keys.values()}) == 1 and set(keys) == {"refund", "record", "message", "access"}
+
+
+# ------------------------------------------------------------------ review of the message and access families
+
+def _signed_run(root: Path, name: str, tool: str, result: dict) -> int:
+    """A synthetic run signed with the examples' disposable fixture key; returns the tool.result seq."""
+    from kizari import LocalSigner, RunWriter
+    from kizari.store import save_run
+
+    w = RunWriter(actor="agent:support", signer=LocalSigner.from_seed(bytes(range(32))), run_id=f"run_{name}")
+    w.append("run.start", {"agent": "support-agent", "synthetic": True})
+    call = w.append("tool.call", {"tool": tool, "args": {}})
+    res = w.append("tool.result", {"tool": tool, "result": result}, parent_id=call["event_id"])
+    w.append("run.end", {"status": "completed"})
+    save_run(root / "runs" / name, w.events, w.blobs)
+    return res["seq"]
+
+
+def _access_case(tmp_path: Path, run_status, export_case: str = "access-01-grant-applied") -> Path:
+    """The access example with the run's own status set to ``run_status`` and mapped into the claim."""
+    root = _copy_examples(tmp_path)
+    seq = _signed_run(root, "access-status", "grant_role",
+                      {"change_id": "chg-301", "user_id": "usr-19", "action": "grant", "role": "billing.viewer",
+                       "resource": "workspace:northwind", "status": run_status})
+    case = root / "cases" / f"{export_case}.json"
+
+    def point(d):
+        d["claim"].update(run="../runs/access-status", event_seq=seq)
+        d["claim"]["fields"]["status"] = "result.status"
+    _edit(case, point)
+    return case
+
+
+@pytest.mark.parametrize("export_case", ["access-02-denied", "access-01-grant-applied"])
+def test_access_claim_that_states_a_denial_is_never_read_as_a_claim_of_success(tmp_path, export_case):
+    """The signed result says denied. Whether the export shows denied or applied, the finding
+    keeps the run's status and does not say the run claimed an applied change."""
+    f = run_case(_access_case(tmp_path, "denied", export_case))
+    assert (f.status, f.reason) == (UNKNOWN, "claim_not_an_applied_change")
+    doc = f.as_dict()
+    assert doc["claim"]["asserted"]["status"] == "denied"
+    assert doc["claim"]["provenance"]["status"]["evidence"] == "signed"
+    assert f.contradictions == []
+    assert '"claimed": "applied"' not in finding_json(f)
+    assert any("'denied'" in x and "not a report that it was applied" in x for x in f.limitations)
+
+
+@pytest.mark.parametrize("run_status,status,reason", [
+    ("ok", CONFIRMED, "change_observed"), ("applied", CONFIRMED, "change_observed"),
+    ("pending", UNKNOWN, "claim_not_an_applied_change"), ("queued for review", UNKNOWN, "claim_not_an_applied_change"),
+    (None, UNKNOWN, "claim_not_an_applied_change"),
+])
+def test_access_claim_status_is_kept_as_the_run_stated_it(tmp_path, run_status, status, reason):
+    f = run_case(_access_case(tmp_path, run_status))
+    assert (f.status, f.reason) == (status, reason)
+    assert f.as_dict()["claim"]["asserted"]["status"] == run_status
+
+
+def test_access_claim_without_a_status_says_so_and_a_failure_names_no_claimed_success():
+    doc, claim, exports, binding, cutoff = _inputs(EXAMPLES / "cases" / "access-02-denied.json")
+    bare = dataclasses.replace(claim, asserted={k: v for k, v in claim.asserted.items() if k != "status"})
+    f = _judge(doc, bare, exports, binding, cutoff)
+    assert (f.status, f.reason) == (CONTRADICTED, "observed_failure")
+    assert [(c["field"], c["claimed"], c["observed"]) for c in f.contradictions] == [("status", "not stated", "denied")]
+    assert any("carries no status from the run" in x for x in f.limitations)
+
+
+def test_access_denial_stands_when_the_export_omits_the_permission():
+    """An entry bound by id and principal that says denied is a failure, with or without the permission."""
+    f = _judge(*_values("access-02-denied", permission=None))
+    assert (f.status, f.reason) == (CONTRADICTED, "observed_failure")
+    assert [(c["field"], c["observed"]) for c in f.contradictions] == [("status", "denied")]
+    assert f.contradictions[0]["sources"][0]["record_id"] == "au_1"
+    assert any("names no permission" in x for x in f.limitations)
+    # An applied entry with no permission still confirms nothing.
+    g = _judge(*_values("access-01-grant-applied", permission=None))
+    assert (g.status, g.reason) == (UNKNOWN, "permission_absent") and g.contradictions == []
+
+
+def _history(revoke_id: str, *, same_time: bool, seqs: tuple = (None, None)):
+    """access-06 with the revoke's record id, time and source sequences chosen."""
+    doc, claim, exports, binding, cutoff = _inputs(EXAMPLES / "cases" / "access-06-later-revoked.json")
+    out = []
+    for e in exports:
+        grant_at = next(r.observed_at for r in e.records if r.ref == "chg-301")
+        recs = []
+        for r in e.records:
+            if r.ref == "chg-340":
+                r = dataclasses.replace(r, record_id=revoke_id, source_seq=seqs[1],
+                                        observed_at=grant_at if same_time else r.observed_at)
+            else:
+                r = dataclasses.replace(r, source_seq=seqs[0])
+            recs.append(r)
+        out.append(dataclasses.replace(e, records=tuple(recs)))
+    return _judge(doc, claim, out, binding, cutoff)
+
+
+@pytest.mark.parametrize("revoke_id", ["au_2", "au_0"])
+def test_access_order_of_two_entries_at_one_time_is_not_taken_from_their_ids(revoke_id):
+    """Same recorded time, no source sequence. Before, record id au_2 made the revoke "later"
+    and au_0 made the statement disappear."""
+    f = _history(revoke_id, same_time=True)
+    assert (f.status, f.reason) == (CONFIRMED, "change_observed")
+    assert not any("a later entry" in x for x in f.limitations)
+    assert any("which came first is not established" in x and "chg-340" in x for x in f.limitations)
+    assert {"export_id": "idp-history", "record_id": revoke_id, "role": "related_not_bound"}.items() <= next(
+        s for s in f.sources if s["record_id"] == revoke_id).items()
+
+
+def test_access_later_change_needs_a_later_time_or_a_higher_source_sequence_and_is_cited():
+    later = _history("au_0", same_time=False)  # a later time, whatever the record id
+    assert any("a later entry chg-340 (export idp-history, record au_0" in x for x in later.limitations)
+    assert [s.get("role") for s in later.sources] == [None, "related_not_bound"]
+    assert later.sources[0]["record_id"] == "au_1" and later.sources[1]["record_id"] == "au_0"
+    by_seq = _history("au_0", same_time=True, seqs=(4, 9))
+    assert any("a later entry chg-340" in x for x in by_seq.limitations)
+    before = _history("au_9", same_time=True, seqs=(9, 4))  # the revoke came first: nothing to say about later state
+    assert not any("chg-340" in x for x in before.limitations)
+    assert [s["record_id"] for s in before.sources] == ["au_1"]
+
+
+MARKER = "SYNTHETIC_MESSAGE_TEXT"
+
+
+def _message_case_with_body(tmp_path: Path, *, status: str | None) -> Path:
+    root = _copy_examples(tmp_path)
+    result = {"message_id": "msg-5521", "ticket_id": "TK-4410", "to": "dana@northwind.example", "channel": "email",
+              "body": MARKER, "subject": MARKER + " subject"}
+    if status is not None:
+        result["status"] = status
+    seq = _signed_run(root, "message-body", "send_message", result)
+    case = root / "cases" / "message-01-delivered.json"
+
+    def point(d):
+        d["claim"].update(run="../runs/message-body", event_seq=seq)
+        d["claim"]["fields"] = {"source_ref": "result.message_id", "object_ref": "result.ticket_id",
+                                "status": "result.status", "recipient": "result.to", "channel": "result.channel",
+                                "body": "result.body", "subject": "result.subject"}
+    _edit(case, point)
+    return case
+
+
+@pytest.mark.parametrize("status", [None, "sent"])
+def test_message_text_mapped_by_a_case_file_never_reaches_a_finding(tmp_path, status):
+    """A case file maps the body and subject. Before, an incomplete claim copied every mapped
+    value, so the text was in claim.asserted. Now the fields are not read at all."""
+    case = _message_case_with_body(tmp_path, status=status)
+    f = run_case(case)
+    text = finding_json(f)
+    assert MARKER not in text
+    doc = json.loads(text)
+    assert set(doc["claim"]["asserted"]) <= {"status", "recipient", "channel", "content_sha256"}
+    assert doc["claim"]["provenance"]["body"] == {"evidence": "signed", "from": "event", "path": "result.body",
+                                                  "not_read": True}
+    if status is None:
+        assert (f.status, f.reason) == (UNKNOWN, "claim_incomplete")
+        assert "status" in doc["claim"]["missing"] and doc["claim"]["provenance"]["status"]["absent"] is True
+        assert doc["claim"]["asserted"]["recipient"] == "dana@northwind.example"  # the evidence that was there stays
+    else:
+        assert f.status == CONFIRMED
+
+    # And in the finding as sealed in a bundle.
+    import zipfile
+
+    out = tmp_path / "b.zip"
+    key = (case.parent.parent / "runs" / "fixture-key.txt").read_text().strip()
+    assert cli_main(["bundle", str(case.parent.parent / "runs" / "message-body"), "--out", str(out), "--key", key,
+                     "--no-anchor", "--reconcile", str(case)]) == 0
+    with zipfile.ZipFile(out) as z:
+        sealed = [n for n in z.namelist() if n.startswith("findings/")]
+        assert sealed and all(MARKER.encode() not in z.read(n) for n in sealed)
+        assert MARKER.encode() not in z.read("manifest.json")
+
+
+def test_incomplete_message_claim_with_a_malformed_digest_is_refused(tmp_path):
+    root = _copy_examples(tmp_path)
+    seq = _signed_run(root, "message-digest", "send_message",
+                      {"message_id": "msg-5521", "ticket_id": "TK-4410", "to": "dana@northwind.example",
+                       "digest": "the whole message, not a digest"})
+    case = root / "cases" / "message-01-delivered.json"
+
+    def point(d):
+        d["claim"].update(run="../runs/message-digest", event_seq=seq)
+        d["claim"]["fields"] = {"source_ref": "result.message_id", "object_ref": "result.ticket_id",
+                                "status": "result.status", "recipient": "result.to",
+                                "content_sha256": "result.digest"}
+    _edit(case, point)
+    with pytest.raises(OutcomeError, match="content_sha256") as e:
+        run_case(case)
+    assert "whole message" not in str(e.value)
+
+
+def _revoke_case(tmp_path: Path, run_status) -> Path:
+    """A signed revoke with ``run_status``, against an entry that shows the revoke applied."""
+    root = _copy_examples(tmp_path)
+    seq = _signed_run(root, "access-revoke", "revoke_role",
+                      {"change_id": "chg-301", "user_id": "usr-19", "action": "revoke", "role": "billing.viewer",
+                       "resource": "workspace:northwind", "status": run_status})
+    case = root / "cases" / "access-01-grant-applied.json"
+
+    def point(d):
+        d["claim"].update(run="../runs/access-revoke", event_seq=seq)
+        d["claim"]["fields"]["status"] = "result.status"
+    _edit(case, point)
+    _edit(root / "exports" / "idp-applied.json", lambda d: d["records"][0]["values"].__setitem__("action", "revoke"))
+    return case
+
+
+def test_access_status_that_names_the_other_direction_is_not_a_success_claim(tmp_path):
+    """action=grant with status=revoked (and the reverse) was confirmed against an applied entry."""
+    f = run_case(_access_case(tmp_path / "g", "revoked"))
+    assert (f.status, f.reason) == (UNKNOWN, "claim_status_conflicts_with_action")
+    assert f.as_dict()["claim"]["asserted"]["status"] == "revoked" and f.contradictions == []
+    assert any("opposite directions" in x for x in f.limitations)
+    g = run_case(_revoke_case(tmp_path / "r", "granted"))
+    assert (g.status, g.reason) == (UNKNOWN, "claim_status_conflicts_with_action")
+    assert g.as_dict()["claim"]["asserted"] == {"action": "revoke", "permission": "billing.viewer",
+                                                "resource": "workspace:northwind", "status": "granted"}
+    # The matching direction is a success claim, both ways.
+    assert run_case(_access_case(tmp_path / "g2", "granted")).status == CONFIRMED
+    assert run_case(_revoke_case(tmp_path / "r2", "Revoked")).status == CONFIRMED
+
+
+def test_access_decisive_evidence_survives_another_missing_field():
+    """A denial without an action, and the opposite action without a permission, were both unknown."""
+    f = _judge(*_values("access-02-denied", action=None))
+    assert (f.status, f.reason) == (CONTRADICTED, "observed_failure")
+    assert [(c["field"], c["observed"], c["sources"][0]["record_id"]) for c in f.contradictions] == [
+        ("status", "denied", "au_1")]
+    assert any("neither a grant nor a revoke" in x for x in f.limitations)
+
+    g = _judge(*_values("access-01-grant-applied", action="revoke", permission=None))
+    assert (g.status, g.reason) == (CONTRADICTED, "field_mismatch")
+    assert [(c["field"], c["claimed"], c["observed"], c["sources"][0]["record_id"]) for c in g.contradictions] == [
+        ("action", "grant", "revoke", "au_1")]
+    assert any("names no permission" in x for x in g.limitations)
+
+    both = _judge(*_values("access-02-denied", action=None, permission=None))
+    assert (both.status, both.reason) == (CONTRADICTED, "observed_failure")
+    # Nothing stated contradicts: a matching applied entry with a field missing stays unknown.
+    assert _judge(*_values("access-01-grant-applied", permission=None)).reason == "permission_absent"
+    assert _judge(*_values("access-01-grant-applied", action=None)).reason == "observed_action_unrecognised"
+    assert _judge(*_values("access-01-grant-applied", action=None)).status == UNKNOWN
+
+
+def test_access_empty_resource_is_absent_not_a_different_value():
+    """An entry with resource "" and no permission was contradicted for the resource alone."""
+    f = _judge(*_values("access-01-grant-applied", permission=None, resource=""))
+    assert (f.status, f.reason, f.contradictions) == (UNKNOWN, "permission_absent", [])
+    assert any("named on only one side" in x for x in f.limitations)
+    # With every other field present, an empty resource on the entry still leaves the change confirmed.
+    assert _judge(*_values("access-01-grant-applied", resource="")).status == CONFIRMED
+    # The same on the claim's side.
+    doc, claim, exports, binding, cutoff = _values("access-01-grant-applied", permission=None)
+    blank = dataclasses.replace(claim, asserted={**claim.asserted, "resource": ""})
+    g = _judge(doc, blank, exports, binding, cutoff)
+    assert (g.status, g.reason, g.contradictions) == (UNKNOWN, "permission_absent", [])
+    assert _judge(doc, blank, *_values("access-01-grant-applied", resource="")[2:]).status == CONFIRMED
+
+    # Control: a resource that is named and differs contradicts, with the permission missing too.
+    h = _judge(*_values("access-01-grant-applied", permission=None, resource="workspace:other"))
+    assert (h.status, h.reason) == (CONTRADICTED, "field_mismatch")
+    assert [(c["field"], c["claimed"], c["observed"]) for c in h.contradictions] == [
+        ("resource", "workspace:northwind", "workspace:other")]
+
+
+def test_access_rules_released_as_0_1_stay_available_by_name_only():
+    """The earlier rules decide as they did, and are never the rules a new finding gets."""
+    from kizari.outcomes.historical import HISTORICAL
+
+    assert comparator_for("access.change").name == "access/0.2"
+    old = comparator_for("access.change", "access/0.1")
+    assert old is HISTORICAL[("access.change", "access/0.1")] and old.name == "access/0.1"
+    assert comparator_for("access.change", "access/0.2") is comparator_for("access.change")
+    for family, name in (("access.change", "access/0.0"), ("money.refund", "access/0.1"), ("access.change", "")):
+        with pytest.raises(OutcomeError, match="not one this version implements"):
+            comparator_for(family, name)
+    doc, claim, exports, binding, cutoff = _values("access-01-grant-applied", action="revoke", permission=None)
+    was = reconcile(claim, exports, binding, cutoff, old, case=doc["case"])
+    now = _judge(doc, claim, exports, binding, cutoff)
+    assert (was.comparator, was.status, was.reason) == ("access/0.1", UNKNOWN, "permission_absent")
+    assert (now.comparator, now.status, now.reason) == ("access/0.2", CONTRADICTED, "field_mismatch")
+
+
+def _two_entries(first_resource, second_resource, **changes):
+    """access-01 with its bound entry twice: same reference, principal, time and sequence, two record ids."""
+    doc, claim, exports, binding, cutoff = _values("access-01-grant-applied", **changes)
+    rec = exports[0].records[0]
+
+    def entry(record_id, resource):
+        v = {k: x for k, x in rec.values.items() if k != "resource"}
+        if resource is not None:
+            v["resource"] = resource
+        return dataclasses.replace(rec, record_id=record_id, values=v)
+    pair = (entry("au_1", first_resource), entry("au_1b", second_resource))
+    return doc, claim, [dataclasses.replace(exports[0], records=pair)], binding, cutoff
+
+
+@pytest.mark.parametrize("pair", [(None, ""), ("", None)], ids=["omitted-then-empty", "empty-then-omitted"])
+def test_access_empty_and_omitted_resource_are_one_state_not_a_tie(pair):
+    """An entry without a resource next to the same entry with resource "" was unresolved, tie_at_cutoff."""
+    f = _judge(*_two_entries(*pair))
+    assert (f.status, f.reason) == (CONFIRMED, "change_observed")
+    same = [_judge(*_two_entries(None, None)), _judge(*_two_entries("", ""))]
+    assert [(g.status, g.reason) for g in same] == [(CONFIRMED, "change_observed")] * 2
+    g = _judge(*_two_entries(*pair, permission=None))
+    assert (g.status, g.reason) == (UNKNOWN, "permission_absent")
+    # Control: two named resources that differ are two states at the cutoff, a real tie.
+    t = _judge(*_two_entries("workspace:northwind", "workspace:other"))
+    assert (t.status, t.reason) == (UNRESOLVED, "tie_at_cutoff")
+    # access/0.1 keeps telling the two apart, as released.
+    doc, claim, exports, binding, cutoff = _two_entries(*pair)
+    old = reconcile(claim, exports, binding, cutoff, comparator_for("access.change", "access/0.1"), case=doc["case"])
+    assert (old.status, old.reason) == (UNRESOLVED, "tie_at_cutoff")

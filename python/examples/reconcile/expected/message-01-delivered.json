@@ -1,0 +1,109 @@
+{
+  "binding": {
+    "account": "acct_northwind",
+    "basis": "message id the mail provider returned for the send (synthetic)",
+    "claim_ref": "msg-5521",
+    "mapping": "same_system",
+    "observation_refs": [
+      "msg-5521"
+    ],
+    "tenant": "tn_demo"
+  },
+  "case": "message-01-delivered",
+  "claim": {
+    "account": "acct_northwind",
+    "asserted": {
+      "channel": "email",
+      "content_sha256": "sha256:ad948bf97f360ff5bf09e919647133565860c35ef84b724dd988802404cd6809",
+      "recipient": "dana@northwind.example",
+      "status": "sent"
+    },
+    "event_hash": "sha256:6a7e56d13c0949317dd4e5131df531280d8aac6ba1e0b75e13fa67598188bc8b",
+    "event_seq": 3,
+    "evidence": "signed",
+    "missing": [],
+    "object_ref": "TK-4410",
+    "provenance": {
+      "channel": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.channel"
+      },
+      "content_sha256": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.body_sha256"
+      },
+      "object_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.ticket_id"
+      },
+      "recipient": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.to"
+      },
+      "source_ref": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.message_id"
+      },
+      "status": {
+        "evidence": "signed",
+        "from": "event",
+        "path": "result.status"
+      }
+    },
+    "run_id": "run_message-tk4410",
+    "source_ref": "msg-5521",
+    "tenant": "tn_demo"
+  },
+  "comparator": "message/0.1",
+  "contradictions": [],
+  "cutoff": "2026-12-02T00:00:00.000000000Z",
+  "exports": [
+    {
+      "evidence": "unsigned_independent",
+      "export_id": "mail-delivered",
+      "exported_at": "2026-12-02T06:00:00.000000000Z",
+      "sha256": "sha256:7c6fdede773a88fb1dbf61538a5802ab8dd58a5c35239ca62dd9b07a9ec1f726",
+      "source": "synthetic-mail-provider",
+      "synthetic": true,
+      "version": "1"
+    }
+  ],
+  "family": "message.send",
+  "labels": {
+    "claim": "signed",
+    "observations": "unsigned_independent",
+    "synthetic_inputs": true
+  },
+  "limitations": [
+    "the provider reports delivery to the recipient's mail server or carrier; that a person read the message is not verified"
+  ],
+  "observed": {
+    "channel": "email",
+    "content_sha256": "sha256:ad948bf97f360ff5bf09e919647133565860c35ef84b724dd988802404cd6809",
+    "messages": 1,
+    "recipient": "dana@northwind.example",
+    "records_for_reference": 2,
+    "status": "delivered"
+  },
+  "reason": "observed_delivered",
+  "rule_version": "reconcile/0.1",
+  "schema": "kizari.finding/0.1",
+  "sources": [
+    {
+      "export_id": "mail-delivered",
+      "observed_at": "2026-12-01T10:00:06.000000000Z",
+      "record_id": "ev_1"
+    },
+    {
+      "export_id": "mail-delivered",
+      "observed_at": "2026-12-01T10:00:20.000000000Z",
+      "record_id": "ev_2"
+    }
+  ],
+  "status": "confirmed"
+}

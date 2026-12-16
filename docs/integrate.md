@@ -19,7 +19,7 @@ The examples are Python. The TypeScript equivalents are on the [TypeScript recor
 pip install kizari            # add the extra for your framework, for example 'kizari[langgraph]'
 ```
 
-Extras: `mcp`, `openai-agents`, `claude-agent-sdk`, `langgraph`, `otel`. Add `kizari` to your dependency file with a version floor of `0.1.1`.
+Extras: `mcp`, `openai-agents`, `claude-agent-sdk`, `langgraph`, `otel`. Add `kizari` to your dependency file with a version floor of `0.2.0` (0.2.0 adds agent declaration, used in step 3).
 
 ## Step 2. Create a signing key
 
@@ -42,7 +42,7 @@ import os
 import kizari
 from kizari.keyd import load_key_file
 
-kizari.init(
+recorder = kizari.init(
     "refund-agent",                                  # a stable id for this agent
     agent_version=os.environ.get("APP_VERSION", "dev"),
     signer=load_key_file(os.environ["KIZARI_KEY_FILE"]),
@@ -53,6 +53,14 @@ kizari.init(
 ```
 
 Do not call `kizari.init` inside a request handler. A second call shuts the first recorder down and replaces it.
+
+Optionally, declare the agent right after `init`, with the names of the tools it is configured with:
+
+```python
+recorder.declare(tools=["lookup_order", "issue_refund"], framework="langgraph")
+```
+
+This sends only the agent id, version, framework and tool names, signed with the same key, through the same sink. On hosted Kizari the agent then appears on the Agents page and in the policy form before it records a run. It never raises and never delays an event. See [Agent inventory](guides/agents.md).
 
 ## Step 4. Open a run around each unit of work
 
@@ -213,6 +221,7 @@ Hosted Kizari rejects signed events from a key that is not registered to the org
 - [ ] `kizari.init` runs once per process, before agent code.
 - [ ] Every unit of work is inside `kizari.run(...)`, and the run id is stored with your own record of the work.
 - [ ] `snapshot_config` records prompt, model, tools and permissions.
+- [ ] Optional: the recorder declares the agent and its tool names once at start.
 - [ ] Every model call is recorded once (wrapped client or framework integration, not both).
 - [ ] Every tool that acts on another system is decorated with `@kizari.record_tool`.
 - [ ] High-risk tools are fail closed and the agent handles `RecorderUnavailable`.

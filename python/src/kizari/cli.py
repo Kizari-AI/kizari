@@ -237,7 +237,8 @@ def _sealed_inputs(args: argparse.Namespace, runs: list) -> tuple[list, list, li
     runs and exhibits inside the bundle, so the sealed finding can be recomputed from the bundle alone."""
     from .bundle import read_manifest, verify_bundle
     from .events import event_hash
-    from .sealed import KIND_AUTHORITY, KIND_RECONCILE, Exhibit, FindingSpec, check_id
+    from .sealed import (EXHIBIT_KIND_POLICY, KIND_AUTHORITY, KIND_POLICY, KIND_RECONCILE, Exhibit, FindingSpec,
+                         check_id)
 
     by_run = {r.events[0]["run_id"]: r for r in runs}
     exhibits: list[Exhibit] = []
@@ -282,6 +283,42 @@ def _sealed_inputs(args: argparse.Namespace, runs: list) -> tuple[list, list, li
         for rid in sorted(by_run):
             findings.append(FindingSpec(check_id(f"authority.{ap.stem}.{rid}", "authority finding id"),
                                         KIND_AUTHORITY, {"run_id": rid, "spec": spec}))
+    for c in getattr(args, "policy", None) or []:
+        cp = Path(c)
+        from .outcomes import OutcomeError
+        from .outcomes.case import strict_json
+
+        # Read the one way every reader agrees on: a key given twice would let the file say one
+        # event to a person and another to this command.
+        try:
+            doc = strict_json(cp.read_bytes())
+        except OutcomeError as e:
+            raise ValueError(f"{c}: {e}") from None
+        if not isinstance(doc, dict):
+            raise ValueError(f"{c}: a policy citation is a JSON object")
+        extra = sorted(set(doc) - {"history", "run_id", "event_seq", "finding_id"})
+        if extra:
+            raise ValueError(f"{c}: unknown field(s) {', '.join(extra)}; a policy citation takes history, run_id,"
+                             " event_seq and finding_id")
+        if not isinstance(doc.get("history"), str) or not doc["history"]:
+            raise ValueError(f"{c}: a policy citation names the exported history file in \"history\"")
+        if not isinstance(doc.get("run_id"), str):
+            raise ValueError(f"{c}: run_id must be the id of a bundled run")
+        if type(doc.get("event_seq")) is not int or doc["event_seq"] < 0:
+            raise ValueError(f"{c}: event_seq must be the number of an event of the run")
+        if "finding_id" in doc and not isinstance(doc["finding_id"], str):
+            raise ValueError(f"{c}: finding_id must be text")
+        raw = (cp.parent / doc["history"]).read_bytes()
+        rid = doc["run_id"]
+        if rid not in by_run:
+            raise ValueError(f"{c}: run {rid!r} is not in this bundle; add the run directory")
+        from .canonical import sha256_hex
+
+        # The same history bytes are one exhibit however many citations use them.
+        xid = "policy-history." + sha256_hex(raw).split(":", 1)[1][:16]
+        exhibits.append(Exhibit(xid, raw, kind=EXHIBIT_KIND_POLICY, description=Path(doc["history"]).name))
+        findings.append(FindingSpec(check_id(doc.get("finding_id") or cp.stem, "finding id"), KIND_POLICY,
+                                    {"run_id": rid, "event_seq": doc["event_seq"], "exhibit": xid}))
     prior = []
     for p in args.prior or []:
         res = verify_bundle(p)
@@ -631,6 +668,78 @@ def _cmd_push(args) -> int:
     return 1 if failed else 0
 
 
+def _cmd_agents_declare(args) -> int:
+    """Build an agent inventory, sign it when a key is given, and write or send it."""
+    from .inventory import InventoryError, build_inventory, inventory_hash
+
+    try:
+        signer = None
+        if args.sign_key:
+            from .keyd import load_key_file
+
+            signer = load_key_file(args.sign_key)
+        if not args.agent:
+            raise InventoryError("name at least one agent with --agent")
+        if len(args.agent) > 1 and (args.tool or args.framework or args.agent_version):
+            raise InventoryError("--agent-version, --framework and --tool describe one agent; with several agents"
+                                 " give each as --agent ID or declare them one at a time")
+        agents = [{"agent_id": a, "agent_version": args.agent_version or "0", "framework": args.framework or "",
+                   "tools": args.tool or []} for a in args.agent]
+        doc = build_inventory(agents, signer=signer)
+    except (InventoryError, OSError, ValueError) as e:
+        print(f"agents declare: {e}", file=sys.stderr)
+        return 2
+    text = json.dumps(doc, indent=2) + "\n"
+    if args.out:
+        Path(args.out).write_text(text)
+    if not args.send:
+        if not args.out:
+            sys.stdout.write(text)
+        print(f"inventory {inventory_hash(doc)} ({'signed by ' + doc['key_id'] if doc['sig'] else 'unsigned'});"
+              " not sent, use --send to send it to your Kizari organisation", file=sys.stderr)
+        return 0
+    from .account import AccountError, push_inventory
+
+    creds = _creds_or_fail()
+    if creds is None:
+        return 1
+    try:
+        out = push_inventory(creds, doc)
+    except AccountError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(f"declared {len(doc['agents'])} agent(s), inventory {inventory_hash(doc)}"
+          + (" (already known, nothing new)" if out.get("changed") == 0 else ""))
+    return 0
+
+
+def _cmd_agents_verify(args) -> int:
+    from .crypto import PublicKey
+    from .inventory import InventoryError, verify_inventory
+    from .outcomes import OutcomeError
+    from .outcomes.case import strict_json
+
+    try:
+        doc = strict_json(Path(args.inventory).read_bytes())
+        out = verify_inventory(doc, [PublicKey.from_text(k) for k in args.key or []])
+    except (InventoryError, OutcomeError, OSError, ValueError) as e:
+        print(f"agents verify: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        says = {"valid": f"signed by {out['key_id']}, signature valid",
+                "unsigned": "not signed: nothing shows who declared it",
+                "unknown_key": f"signed by {out['key_id']}, a key that was not given with --key",
+                "invalid": "SIGNATURE DOES NOT MATCH the document"}[out["signature"]]
+        print(f"inventory {out['hash']}")
+        print(f"declared {out['declared_at']} by the declarer's clock; {says}")
+        for a in out["agents"]:
+            print(f"  {a['agent_id']} version {a['agent_version']}: {a['tools']} tool(s)")
+        print("An inventory is what the declarer said. It does not show that the list is complete.")
+    return 0 if out["signature"] == "valid" else 1
+
+
 def _cmd_harm(args) -> int:
     from .harm import HarmPredicate, PredicateError, decode_payloads, evaluate
 
@@ -655,6 +764,108 @@ def _cmd_harm(args) -> int:
     if args.json:
         print(json.dumps({"predicate": pred.to_json(), "runs": out}, indent=2))
     return 1 if any_harm else 0
+
+
+def _cmd_policy(args) -> int:
+    from .policy import PolicyError, check_history, in_force
+
+    try:
+        doc = json.loads(Path(args.history).read_text())
+        roots = _tsa_roots(args)
+        res = check_history(doc, head=args.head, roots=roots)
+        current = in_force(doc, args.at, head=args.head, roots=roots) if args.at and res.ok else None
+    except (OSError, ValueError) as e:
+        print(f"policy history: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        out = res.to_json()
+        if args.at:
+            out["at"] = args.at
+            out["in_force"] = ({"version": current["version"], "hash": current["hash"],
+                                "effective_from": current["effective_from"]} if current else None)
+        print(json.dumps(out, indent=2))
+        return 0 if res.ok else 1
+    for pr in res.problems:
+        where = f"version {pr['version']}" if pr["version"] else "history"
+        print(f"{where}: {pr['problem']}: {pr['detail']}")
+    if res.ok:
+        print(f"OK: {res.versions} version{'' if res.versions == 1 else 's'}, each matches its hash and the one before it")
+        print(f"head {res.head}" + ("" if args.head else " (not compared with a head kept elsewhere: pass --head)"))
+        if args.at:
+            print(f"in force at {args.at}: " + (f"version {current['version']} ({current['hash']})" if current else "none"))
+        stamped = {t["version"]: t for t in res.timestamps}
+        for n in range(1, res.versions + 1):
+            t = stamped.get(n)
+            if t is None:
+                print(f"version {n}: no timestamp from outside; its times are the record keeper's own")
+            else:
+                how = "" if t["direct"] else f", through version {t['through_version']} which names it"
+                who = ", ".join(x["name"] for x in t["signers"])
+                print(f"version {n}: existed by {t['existed_by']} (signed by {who}; anchor {t['anchor_id']}{how})")
+    return 0 if res.ok else 1
+
+
+def _cmd_policy_check(args) -> int:
+    from .canonical import sha256_hex
+    from .harm import decode_payloads
+    from .policy import PolicyError, check_run
+
+    out, flagged, incomplete = [], False, False
+    try:
+        doc = json.loads(Path(args.history).read_text())
+        for r in args.runs:
+            d = Path(r)
+            ev_file = d / "events.jsonl" if d.is_dir() else d
+            events = read_events(ev_file)
+            # A payload counts only if its bytes match the hash the event names. A file that was
+            # changed is left out, so a check that needs it is reported as not made, never as passed.
+            blobs, altered = DirBlobs(ev_file.parent / "blobs"), []
+            good: dict[str, bytes] = {}
+            for e in events:
+                h = e.get("payload_hash")
+                if not isinstance(h, str) or h in good:
+                    continue
+                try:
+                    raw = blobs[h]
+                except KeyError:
+                    continue
+                if sha256_hex(raw) == h:
+                    good[h] = raw
+                else:
+                    altered.append(e["seq"])
+            res = check_run(doc, events, decode_payloads(good), head=args.head)
+            out.append({"run": r, **res, "altered_payloads": altered})
+    except (OSError, ValueError) as e:
+        print(f"policy check: {e}", file=sys.stderr)
+        return 2
+    for res in out:
+        flagged |= bool(res["flags"])
+        incomplete |= bool(res["unreadable"] or res["undated"] or res["altered_payloads"])
+        if args.json:
+            continue
+        for f in res["flags"]:
+            print(f"{res['run']}: event {f['event_seq']} ({f['event_type']}, {f['time']}) matches check"
+                  f" {f['check_id']} of version {f['version']} ({f['version_hash']})")
+        if not res["flags"]:
+            print(f"{res['run']}: no check matched")
+        if res["altered_payloads"]:
+            print(f"{res['run']}: the payload of event(s) {', '.join(map(str, res['altered_payloads']))} does not"
+                  " match the hash the event names; it was not used")
+        n = sum(1 for u in res["unreadable"] if u["reason"] == "payload")
+        if n:
+            print(f"{res['run']}: {n} check(s) not made, the payload is not here or does not match its hash")
+        n = sum(1 for u in res["unreadable"] if u["reason"] == "agent")
+        if n:
+            print(f"{res['run']}: {n} check(s) not made, the policy is for named agents and the run's first"
+                  " event, which names the agent, cannot be read")
+        if res["undated"]:
+            print(f"{res['run']}: {len(res['undated'])} event(s) carry no usable time and were not checked")
+    if args.json:
+        print(json.dumps({"runs": out}, indent=2))
+    else:
+        print("A match is a rule match on what the agent recorded, by the recorder's clock. It is not a finding.")
+    # 1: a check matched. 3: nothing matched, but not every check could be made.
+    return 1 if flagged else 3 if incomplete else 0
 
 
 def _cmd_authority(args) -> int:
@@ -843,6 +1054,9 @@ def main(argv: list[str] | None = None) -> int:
                         " (makes a format 0.2 bundle)")
     b.add_argument("--authority", action="append", metavar="SPEC",
                    help="seal an authority finding for every bundled run under this spec (format 0.2)")
+    b.add_argument("--policy", action="append", metavar="CITATION",
+                   help="seal which version of a policy was in force at an event: a JSON file with history (path"
+                        " of an exported policy history), run_id, event_seq and optionally finding_id (format 0.2)")
     b.add_argument("--exhibit", action="append", metavar="ID=PATH",
                    help="seal another file as an exhibit, byte for byte (format 0.2)")
     b.add_argument("--prior", action="append", metavar="BUNDLE",
@@ -905,6 +1119,38 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("--out", help="write one finding JSON per case into this directory")
     rc.add_argument("--check", help="compare each finding byte for byte with DIR/<case>.json; exit 1 on any difference")
     rc.set_defaults(func=_cmd_reconcile)
+    po = sub.add_parser("policy", help="check an exported policy history (versions, hashes, order)")
+    posub = po.add_subparsers(dest="policy_cmd", required=True)
+    pv = posub.add_parser("verify", help="recompute every version hash; exit 1 if anything does not match")
+    pv.add_argument("history", help="policy history JSON, as exported from the Workbench")
+    pv.add_argument("--head", help="hash of the latest version as recorded elsewhere (anchor, report, earlier export)")
+    pv.add_argument("--at", help="also name the version in force at this time (ISO 8601 with a time zone)")
+    pv.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
+    pv.add_argument("--json", action="store_true")
+    pv.set_defaults(func=_cmd_policy)
+    pc = posub.add_parser("check", help="apply a policy's machine checks to recorded runs; exit 1 if any check matches,"
+                                           " 3 if none matched but some check could not be made")
+    pc.add_argument("history", help="policy history JSON, as exported from the Workbench")
+    pc.add_argument("runs", nargs="+", help="run directories (events.jsonl and blobs)")
+    pc.add_argument("--head", help="hash of the latest version as recorded elsewhere")
+    pc.add_argument("--json", action="store_true")
+    pc.set_defaults(func=_cmd_policy_check)
+    ag = sub.add_parser("agents", help="declare the agents you run, so policies can be written for them by name")
+    agsub = ag.add_subparsers(dest="agents_cmd", required=True)
+    ad = agsub.add_parser("declare", help="build an agent inventory; printed unless --out or --send is given")
+    ad.add_argument("--agent", action="append", help="agent id, exactly as the recorder is given it (repeatable)")
+    ad.add_argument("--agent-version", help="version of the agent (default 0)")
+    ad.add_argument("--framework", help="what the agent is built on, for example langgraph")
+    ad.add_argument("--tool", action="append", help="name of a tool the agent is configured with (repeatable)")
+    ad.add_argument("--sign-key", help="file with the Ed25519 seed the agent's runs are signed with")
+    ad.add_argument("--out", help="write the inventory to this file")
+    ad.add_argument("--send", action="store_true", help="send it to the organisation you are logged in to")
+    ad.set_defaults(func=_cmd_agents_declare)
+    av = agsub.add_parser("verify", help="check an inventory file; exit 0 only if signed by a key given with --key")
+    av.add_argument("inventory")
+    av.add_argument("--key", action="append", help="trusted public key, ed25519:<base64url>")
+    av.add_argument("--json", action="store_true")
+    av.set_defaults(func=_cmd_agents_verify)
     k = sub.add_parser("keygen", help="write a raw Ed25519 seed for local testing")
     k.add_argument("out")
     k.set_defaults(func=_cmd_keygen)
