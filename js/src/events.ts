@@ -6,7 +6,7 @@ export const SCHEMA_VERSION = "0.1";
 export const EVENT_TYPES: ReadonlySet<string> = new Set([
   "run.start", "run.end", "config.snapshot", "model.request", "model.response", "tool.call",
   "tool.result", "retrieval.result", "memory.read", "memory.write", "approval.request",
-  "approval.decision", "nondeterminism", "gap",
+  "approval.decision", "authority.grant", "authority.use", "authority.revoke", "nondeterminism", "gap",
 ]);
 export const EXTENSION_PREFIX = "x.";
 

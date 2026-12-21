@@ -179,3 +179,44 @@ test("HttpSink reads the key and address from the environment", () => {
     if (saved.key === undefined) delete process.env.KIZARI_API_KEY; else process.env.KIZARI_API_KEY = saved.key;
   }
 });
+
+// ------------------------------------------------------------ identity (environment, instance, groups)
+import { suffixHint } from "../src/identity.ts";
+
+test("environment, instance and groups go on run.start only when given", async () => {
+  const sink = new MemorySink();
+  const plain = new Recorder({ agentId: "refund-bot", sink, clock: () => "2026-12-21T00:00:00.000Z" });
+  const p = plain.startRun({ trigger: "t" });
+  p.end("completed");
+  await plain.flush();
+  const plainStart = JSON.parse(new TextDecoder().decode(sink.blobs.get([...sink.runs.values()][0][0].payload_hash)!));
+  assert.equal("environment" in plainStart || "instance" in plainStart || "groups" in plainStart, false);
+
+  const sink2 = new MemorySink();
+  const r = new Recorder({ agentId: "refund-bot", sink: sink2, environment: "production",
+    instance: "pod-7", groups: ["Refunds", "refunds", "eu"] });
+  const run = r.startRun({ instance: "session-42" });
+  run.end("completed");
+  await r.flush();
+  const start = JSON.parse(new TextDecoder().decode(sink2.blobs.get([...sink2.runs.values()][0][0].payload_hash)!));
+  assert.equal(start.environment, "production");
+  assert.equal(start.instance, "session-42");
+  assert.deepEqual(start.groups, ["refunds", "eu"]);
+});
+
+test("a bad group or environment is refused when the recorder is made", () => {
+  assert.throws(() => new Recorder({ agentId: "a", groups: ["has space"] }), /group/);
+  assert.throws(() => new Recorder({ agentId: "a", environment: "-x" }), /environment/);
+  assert.throws(() => new Recorder({ agentId: "a", environment: "production\n" }), /environment/);
+  assert.throws(() => new Recorder({ agentId: "a", instance: "pod-1\n" }), /instance/);
+  assert.throws(() => new Recorder({ agentId: "a", groups: ["refunds\n"] }), /group/);
+  assert.throws(() => new Recorder({ agentId: "a", groups: Array.from({ length: 11 }, (_, i) => `g${i}`) }), /at most/);
+});
+
+test("ids that end in a session or customer part are spotted", () => {
+  assert.equal(suffixHint("acme-synthetic-issue-0c8a88312389"), "0c8a88312389");
+  assert.equal(suffixHint("bot-123e4567-e89b-12d3-a456-426614174000"), "123e4567-e89b-12d3-a456-426614174000");
+  assert.equal(suffixHint("refund-bot"), null);
+  assert.equal(suffixHint("support-agent-v2"), null);
+  assert.equal(suffixHint("deadbeefcafe"), null);
+});

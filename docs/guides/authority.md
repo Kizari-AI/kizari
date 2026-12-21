@@ -20,3 +20,124 @@ The run must verify first. The command exits 1 if any action is `not_authorized`
 - Record every approval with `record_approval` (or the framework integration's approval helpers) and give it a `request_id`.
 - Pass that id to the tool that acts, as an argument, so the recorded `tool.call` cites the grant it used.
 - Put the amount, currency, payee and scope in the approval's `details`, so the check has something to compare.
+
+## Standing grants
+
+The check above reads grants that were requested and decided inside the same run. Real authority usually lasts longer: a manager allows a refund agent to issue refunds for a quarter, or a customer allows a procurement agent to spend up to a budget. Rule `authority/0.2` checks tool calls against grants like these.
+
+Kizari records and checks grants. It does not issue credentials that other systems enforce, and it never blocks an action. A grant on record is evidence of the authority that was given, not proof that no other authority existed.
+
+### The grant record
+
+A grant is a `kizari-grant/1` document, kept as a history of versions. The first version issues it. Each later version amends or revokes it and names the hash of the version before, so an edited or missing version shows. A revoked grant stays revoked.
+
+```python
+from kizari.grant import build_grant, history_doc, revoke, sign_version
+
+g1 = build_grant(
+    grant_id="g_refunds_q1",
+    issuer={"org": "acme", "principal": "maria@acme.example", "kind": "human", "identity": "stated"},
+    agent="refund-bot",
+    tools=["issue_refund"],
+    limits={"currency": "USD", "per_use_minor": 50000, "total_minor": 500000, "max_uses": 100},
+    valid_from="2027-01-02T09:00:00Z",
+    expires_at="2027-03-31T23:59:59Z",   # None records a grant with no end, and says so
+)
+g2 = revoke(g1, written_at="2027-02-15T12:00:00Z", note="vendor contract paused")
+history = history_doc([g1, g2])          # kizari-grant-history/1
+```
+
+A grant names who issued it and how that identity is known: `stated` (the issuer's own word), `workbench`, `imported` (a credential issued elsewhere, cited under `evidence`) or `key`. With `key`, the issuer signs each version (`sign_version`) and the check needs the issuer's public key to accept it. A signature shows who wrote the version, not that the grant was wise or complete.
+
+An agent can pass part of its authority to another agent with `delegated_from`. The delegated grant must stay inside its parent: the same or fewer tools and objects, no later end, no higher limits. Every use counts against the parent's limits too, and revoking the parent ends the child.
+
+### Recording uses
+
+```python
+kizari.record_grant(g1, source="workbench")        # optional: the agent's own copy of the grant
+
+with kizari.use_grant("g_refunds_q1", object="B2210", amount="120.00", currency="USD"):
+    issue_refund("B2210", 120)                     # the tool.call gets an authority.use child
+```
+
+`use_grant` writes an `authority.use` event as the child of each `tool.call` recorded inside the block, with the facts the agent states about the action. `record_use` does the same for a call recorded elsewhere, and `record_revoke` records that the agent learned a grant was revoked (for example a token that was refused).
+
+### Checking
+
+```
+kizari grant verify grants/g_refunds_q1.json --issuer-key "$(cat acme-issuer.pub)"
+kizari grant check runs/*/ --grants grants/g_refunds_q1.json --require issue_refund \
+    --key "$(cat agent.pub)" --issuer-key "$(cat acme-issuer.pub)"
+```
+
+Each call that cites a grant is `authorized`, `not_authorized` with every failed check, or `unknown` when a fact needed to decide is missing. The checks are: the grant is known, issued and not revoked at the time of the call, the call is inside the valid period and before expiry, the run's agent is the grantee, the tool and object are in scope, the amount, currency, total, count and payee fit the limits, and every grant up the delegation chain was in force and covers the delegated one. A call to a tool named with `--require` that cites no grant is `not_authorized`. Other calls that cite nothing are not reported.
+
+Things to know:
+
+- A grant's history from the issuer (`--grants`) is the record the check uses. A grant the agent recorded in a run is used only when no history is given, is labelled as the agent's own record, and counts only from the moment it was recorded.
+- Calls are checked in the order of their recorded times across all the runs given, so totals and use counts include every use in those runs and none from runs left out. A run given twice is refused. Calls at exactly the same time in different runs cannot be ordered: each is checked as if it came first and as if it came last, and when that changes the verdict the call is `unknown` (`order_unknown`). Calls in one run keep their sequence.
+- Spending is kept for every use, whether or not the grant has a money limit yet, so a total added later by an amendment counts what was spent before it. An earlier use with no amount, or one in another currency made before the grant had a money limit, leaves that total `unknown`.
+- The version in force is the one written last before the call. A version's `written_at` is the issuer's clock unless the history is anchored.
+- A broken history (an edited version, a gap, a fork) makes the calls that rely on it `unknown`, never `authorized`.
+- A grant counts in a run from the event that recorded it: earlier in the same run by sequence, or strictly earlier in time in another run. A copy recorded in another run at the very same time as the call does not count, because the two cannot be ordered.
+- A revocation the run recorded (`authority.revoke`) before the call ends the grant for that call, and so does one recorded for any grant up the delegation chain.
+- The currency of a grant's limits cannot change between versions; to change it, revoke the grant and issue a new one. Spending is kept per currency and never added across currencies.
+- When a use states both `amount` and `amount_minor`, they must agree. Two different amounts are conflicting evidence: the call is `unknown`, whatever the grant's limits, and later checks of a total are `unknown` too. A missing amount makes later checks `unknown` only where a total limit applies.
+
+### Grants kept in hosted Kizari
+
+On hosted Kizari, owners and admins can keep their organisation's grants in the store, so the record of authority does not depend on the agent's own copy. Each version is built with the same `kizari.grant` functions and checked the same way:
+
+- A version is written by the signed-in member who made it. Its issuer is that member's user id with identity `workbench`, and its `written_at` is the store's clock. A version cannot be backdated: the store refuses one that says it was written more than five minutes before it arrived.
+- Versions are append-only. An amendment replaces the terms it names (a new `limits` object replaces the old one as a whole) and keeps the rest; a revocation is final. Grants passed on by an agent (`delegated_from`) are amended and revoked where they were issued.
+- The hourly timestamp anchor also covers the latest version of every grant, in an anchor of its own. An exported history (`kizari-grant-history/1`) then names the organisation under `tenant_id` and carries the anchor files under `anchors`.
+- Every active grant stays revocable: an active version is at most 60,000 bytes and a grant has at most 1,000 versions, the last of which is kept for its revocation.
+- The Free plan keeps up to 10 grants active (not revoked and not expired) at once. Paid plans have no limit.
+
+In the Workbench, the Authority page lists the organisation's grants and how many are active against the plan. Owners and admins issue a grant there (agent, tools, objects, money and use limits, payees, conditions, start, end or no end date, and the approval record it rests on). A grant's page shows its current terms, every version with who wrote it and when, and the time an anchor shows it existed once the hourly run has covered it. A change of terms is saved as a new version, made to the version shown on the page: if someone saved another version in the meantime, the save is refused and the page asks for a reload, so their change is not undone (over HTTP, send the hash you read as `if_head` on `/v1/app/grants/amend`). Fields left as they were keep their stored values exactly. The currency of a limit cannot change between versions. Revoking takes effect at once. The page's Download history button gives the file `kizari grant verify` checks.
+
+#### Grants from your own approval system
+
+Where people approve what an agent may do in another system (a ticket queue, an access request tool, an internal admin page), that system can record each approval as it happens. An owner or admin creates an API key of role Grant under Settings, API keys. The key writes grant versions and does nothing else: it cannot send runs or read anything.
+
+```
+export KIZARI_API_KEY=kz_gra_...   KIZARI_INGEST_URL=https://api.kizari.us
+kizari grant issue terms.json --by jane@example.com
+kizari grant amend g_refunds_q1 changes.json --note "Raised in OPS-130" --by jane@example.com
+kizari grant revoke g_refunds_q1 --note "Agent retired" --by ops-bot --by-kind system
+```
+
+`terms.json` holds the same fields as the Workbench form: `agent`, `tools`, and optionally `grant_id`, `agent_org`, `objects`, `limits` (`currency`, `per_use_minor`, `total_minor`, `max_uses`, `payees`), `conditions`, `valid_from`, `expires_at` or `no_expiry`, `evidence` and `note`. `changes.json` holds only the fields that change. Over HTTP the same bodies go to `POST /v1/authority/grants`, `/v1/authority/grants/amend` and `/v1/authority/grants/revoke`, with `issuer: {"principal", "kind"}` for who approved. A body that repeats a field at any depth, such as two `limits`, is refused with 400 `bad_json` and nothing is written; the CLI refuses such a file before sending it.
+
+Who approved is your system's statement: the version's issuer has identity `stated`, with the principal you sent (or `api_key:<label> (<prefix>)` when you send none). Kizari records which key delivered each version, by its label and its prefix as the API keys page lists it, and the Workbench shows both. The same checks, plan limit and timestamps apply as for grants issued in the Workbench, and a grant can be changed from either place.
+
+Download a grant's history and check it offline, anchors included. Ingest answers with the history and a listing for the Workbench page; the file to keep and check is the `history` field alone:
+
+```
+curl -s "$KIZARI_URL/v1/app/grant/history?grant=g_refunds_q1" -H "Authorization: Bearer $TOKEN" \
+    -H "X-Kizari-Tenant: $ORG" | jq .history > g_refunds_q1.json
+kizari grant verify g_refunds_q1.json
+kizari grant check runs/*/ --grants g_refunds_q1.json --require issue_refund
+```
+
+`grant verify` prints the time by which an anchor shows each version to have existed, and exits 1 if an anchor does not verify or does not match the history. A time is carried to an earlier version only through intact links: an edited version gets none. With `--json`, each history's `ok` is the whole result and `chain_ok` the chain alone. An anchor shows when a version existed. It does not show that the issuer had the authority it passed on.
+
+### Flags on arriving runs
+
+On hosted Kizari, the calls of each arriving run that cite a grant are checked after the run arrives, once it has ended (see below), with the same rule as `kizari grant check` (`authority/0.2`): the grant's versions from the organisation's store, the run's own events, and the uses already counted in runs decided before. A call the rule finds `not_authorized` becomes a flag on the Monitoring page, beside the flags from policy checks. It names the run, the call, the grant and the version that was in force, and lists the rule's reasons (for example `outside_scope`, `over_limit_total`, `grant_after_revocation`, `wrong_agent`). Flagged runs are kept and reach your alerts like any other flag, and a case can be opened from one.
+
+Nothing is blocked or delayed: the run is stored and answered first, and the check runs afterwards. A flag is a rule match on what was recorded, by the recorder's clock. It is not a finding.
+
+A citation can be recorded after its call (`record_use`), and a second citation of the same call changes its verdict, so a run's calls are decided once: when the run has ended (a `run.end` event) or has had no new event for an hour. Until then nothing is flagged or counted, and the Monitoring page counts the run as not ended yet. Where a run is split into batches does not change its verdicts.
+
+The reasons quote what the call recorded, such as a payee or an amount. Owners, admins and investigators see them in full; viewers see the reason codes only.
+
+Things to know:
+
+- A call whose verdict is `unknown` (a fact the rule needs was not recorded, such as an amount under a money limit) is counted on the Monitoring page and not flagged. That is not a pass.
+- A call citing a grant that is neither in the store nor recorded in the run is counted as not on record and not flagged: the grant may be kept somewhere Kizari does not see. A call that needs a grant and cites none is flagged only where a policy says it needs one (see [Calls that need a grant](policies.md#calls-that-need-a-grant)).
+- Use counts and totals include the uses of every run decided before, from the moment each call was recorded, including uses of a grant the run itself recorded that was delegated from a grant in the store. Uses count in the order runs are decided: when a run with an earlier call is decided after a later one, the later call keeps its verdict and does not get the flag the earlier use would have caused. Rerun `kizari grant check` on all the runs to see the verdicts in recorded time order.
+- A run that carries on after it was decided (it had gone quiet for an hour) is decided again when it next ends or goes quiet. The flags and uses of the earlier pass are kept, so a citation recorded more than an hour after its call, in a run that has not ended, is not waited for.
+- Each use counted is kept with the call's recorded time, amount and currency (never a payload), and outlives the removal of its run: the use still happened.
+
+`check_grants(..., prior_uses=...)` in the open package takes those kept uses, and `GrantReport.prior_uses(run_id)` gives the uses a check counted, so anyone can check runs one at a time the way the store does.

@@ -14,12 +14,20 @@ The `kizari` command ships with the Python package: `pip install kizari`. Every 
 | `kizari verify-report REPORT` | Verify a signed report, its PDF and its evidence bundle | none |
 | `kizari import SOURCE FILE` | Turn an OpenTelemetry, LangSmith or Langfuse export into runs | none |
 | `kizari authority SPEC RUNS...` | Check each recorded action against the grant that allowed it | none |
+| `kizari grant verify HISTORIES...` | Check grant histories: the chain of versions and issuer signatures | none |
+| `kizari grant check RUNS... --grants HISTORY` | Check each tool call against the grant it cites (`authority/0.2`) | none |
+| `kizari grant issue FILE`, `amend GRANT_ID FILE`, `revoke GRANT_ID` | Record a grant in hosted Kizari with a grant key | a grant key |
 | `kizari reconcile CASES...` | Compare recorded claims with independent exports | none |
 | `kizari harm PREDICATE RUNS...` | Apply a harm predicate to runs | none |
 | `kizari policy verify HISTORY` | Check an exported policy history: every version hash and the order | none |
 | `kizari policy check HISTORY RUNS...` | Apply a policy's machine checks to recorded runs | none |
+| `kizari policy push PATHS...` | Send policy files from a repository to hosted Kizari with a policy key | hosted Kizari |
+| `kizari aws cloudtrail FILES... --out F` | Turn CloudTrail log files into an outcome export (family `cloud.api_call`) for one AWS account | none |
+| `kizari aws bedrock FILES... --out F` | Keep Bedrock model invocation log files as a vendor log | none |
+| `kizari vendor-log FILE` | Read a vendor log (a model vendor's compliance API answers kept with a case): conversations, tool calls and gaps | none |
 | `kizari agents declare` | Build a signed inventory of an agent and its tools. Sent only with `--send` | hosted Kizari, only with `--send` |
 | `kizari agents verify INVENTORY` | Check an inventory file against the keys you trust | none |
+| `kizari customers key ID...` | Print the key an end customer id is recorded under with `KIZARI_CUSTOMER_SALT` | none |
 | `kizari login` | Sign in or sign up in the browser, and save a send only API key | hosted Kizari |
 | `kizari whoami` | Show which organisation and key are in use | hosted Kizari |
 | `kizari push RUNS...` | Upload recorded run directories | hosted Kizari |
@@ -89,19 +97,46 @@ kizari import otel export.json --out runs/imported      # also: langsmith, langf
 
 ```bash
 kizari authority refund-spec.json runs/*/ --key "$(cat agent.pub)" [--json]
+kizari grant verify grants/*.json [--issuer-key KEY] [--tsa-roots PEM] [--json]
+kizari grant check runs/*/ --grants grants/g1.json [--require TOOL] [--key KEY] [--issuer-key KEY] [--json]
+kizari grant issue terms.json [--by WHO] [--by-kind human|system] [--json]
+kizari grant amend GRANT_ID changes.json [--note TEXT] [--by WHO] [--by-kind human|system] [--json]
+kizari grant revoke GRANT_ID [--note TEXT] [--by WHO] [--by-kind human|system] [--json]
 kizari reconcile cases/*.json [--out findings/] [--check expected/]
 kizari harm predicate.json runs/<run_id> [--json]
 kizari policy verify history.json [--head HASH] [--at TIME] [--tsa-roots PEM] [--json]
 kizari policy check history.json runs/<run_id> [--head HASH] [--json]
+kizari policy push policies/ [--repo OWNER/NAME] [--commit SHA] [--ref REF] [--root DIR] [--retire-missing] [--dry-run] [--json]
 ```
 
 - `authority` exits 1 if any action is `not_authorized` or `unknown`. The run must verify first.
+- `grant verify` exits 1 if a history's chain is broken, a signature does not verify, a version's issuer identity rests on a key that was not given with `--issuer-key`, or an attached timestamp anchor does not verify or does not fit. It prints the time by which each version is shown to have existed. `grant check` exits 1 if any call is `not_authorized` or `unknown`; every run must verify first. See [Authority checks](../guides/authority.md#standing-grants).
 - `reconcile --check DIR` compares each finding byte for byte with `DIR/<case>.json` and exits 1 on any difference.
 - `harm` exits 1 if at least one run is harmful.
 - `policy verify` exits 1 if any version does not match its hash, the order is wrong, or an attached timestamp anchor does not fit. It prints the time by which each version is shown to have existed. See [Policies](../guides/policies.md).
+- `policy push` reads every `*.json` file under the paths given, checks each one as a `kizari-policy/1` or `/2` policy and sends them all in one request with the key in `KIZARI_API_KEY` (a policy key). A changed file becomes a new version of its policy; an unchanged one writes nothing. It exits 2 when a file is not a valid policy or the source is not named (nothing is sent) and 1 when the server refuses the push (nothing is written). See [Policies](../guides/policies.md#keeping-policies-in-a-repository).
 - `policy check` exits 1 if a check of the version in force at an event matches that event, 3 if nothing matched but some check could not be made (payload missing or not matching its hash, agent not known, event time not readable), and 2 if the history does not check out. A match is a flag, not a finding.
 
 See [Authority checks](../guides/authority.md), [Reconciliation](../guides/reconcile.md) and [Harm predicates](../guides/harm.md).
+
+## vendor-log
+
+```bash
+kizari vendor-log vendor-log.json [--json [--full]]
+```
+
+Reads a `kizari-vendor-log/0.1` file, as kept with a case when conversations are imported from Claude Enterprise's Compliance API, or as written by `kizari aws bedrock`. It prints who and which time window the log covers, the conversations, messages and tool calls the vendor's answers hold, and every gap the answers show: tool inputs or results the vendor shortened, notes the app added that the vendor does not export, deleted chats, failed requests and lists that stopped before their end. It never says the log is complete. Thinking, system prompts, tool definitions and images are never in a vendor's answers.
+
+A vendor log is the vendor's own account of a conversation, not a recording, and nothing in it is signed by the agent's operator. It exits 2 if the file itself is not well formed (repeated keys, a missing header field, requests out of order).
+
+## aws
+
+```
+kizari aws cloudtrail FILES... --tenant T --account 111122223333 --out export.json [--export-id ID] [--exported-at TIME] [--synthetic]
+kizari aws bedrock FILES... --tenant T --account 111122223333 --from TIME --to TIME --out log.json [--log-id ID] [--synthetic]
+```
+
+Both read files you downloaded (`aws s3 cp --recursive`, `aws cloudtrail lookup-events`), gzipped or not; a folder is searched in name order. Neither calls AWS. `cloudtrail` writes an outcome export of family `cloud.api_call`: one record per event, bound by the request id, with the service, operation, error code, caller, region and whether the call was read only. Request parameters are not copied. `bedrock` writes a vendor log of source `aws-bedrock`; read it with `kizari vendor-log`. Events and records for another account are left out and counted, and never written; so are CloudTrail events that name no recipient account and Bedrock records outside the window. A file that cannot be read one way, or a Bedrock set with no call in scope, stops the command (exit 2) and nothing is written. Mappings: `outcome-exports.md` and `vendor-logs.md` in the package.
 
 ## agents
 
@@ -115,6 +150,17 @@ kizari agents verify inventory.json [--key PUB]... [--json]
 - `agents verify` exits 0 only if the inventory is signed by a key given with `--key`, 1 if it is unsigned, signed by another key or does not match its signature, and 2 if the file is not a well formed inventory.
 
 An inventory is what the declarer said, not proof that the list is complete. See [Agent inventory](../guides/agents.md).
+
+## customers
+
+```bash
+kizari customers key ID...
+```
+
+- Prints the key each end customer id is recorded under with the salt in `KIZARI_CUSTOMER_SALT`, one per line. It contacts nothing.
+- Exits 2 if `KIZARI_CUSTOMER_SALT` is not set (ids are then recorded as they are) or an id is not a valid label.
+
+See [End customers](../guides/end-customers.md).
 
 ## login, whoami, push, logout
 

@@ -19,7 +19,7 @@ The run list can be filtered by run id, agent, outcome, signed or unsigned, sour
 | Unsigned | The chain is intact and there are no signatures. Typical of imported runs |
 | Failed | The chain, a signature or a payload does not check out |
 
-Opening a run shows its head hash and signing key, an **Integrity** panel (the evidence store checks the record with the open verifier each time you open it) and the **Timeline**: every event in order, with shortcuts to the harmful event and the point of commitment when the run is in a case. Each row says in words who acted, for example "Agent refund-bot, version 2" or "Tool issue_refund". Selecting an event opens it beside the timeline without reloading the page; the up and down arrow keys move to the previous or next event and Escape closes it. The event panel shows who acted, the payload if your role allows it, and a closed Technical details section with the event id and the hashes that chain it to the event before. Those hashes are fingerprints of the content, not encryption. Redacted values appear as markers.
+Opening a run shows its head hash and signing key, an **Integrity** panel (the evidence store checks the record with the open verifier each time you open it) and the **Timeline**: every event in order, with shortcuts to the harmful event and the point of commitment when the run is in a case. Each row says in words who acted, for example "Agent refund-bot, version 2" or "Tool issue_refund". Selecting an event opens it beside the timeline without reloading the page; the up and down arrow keys move to the previous or next event and Escape closes it. The event panel shows who acted, the payload if your role allows it, and a closed Technical details section with the event id and the hashes that chain it to the event before. Those hashes are fingerprints of the content, not encryption. Redacted values appear as markers. An event that monitoring flagged carries a tag: "policy flag" when it matched a policy check, "outside grant" when the call went outside the grant of authority it cites, and "no grant cited" when a policy says the call needs a grant and it cites none. Hovering the tag says which policy, check or grant, and the line above the timeline links to the run's flags on the Monitoring page. A tag is a rule match on what the agent recorded, not a finding. If the flags cannot be read, the page says so instead of showing no tags.
 
 The panel **Where this run is used** lists the cases the run is in, with their replays and report, and opens a new case from the run. It also says when the run cannot be replayed. From a selected event you can start a case's harm predicate on that kind of event.
 
@@ -41,7 +41,7 @@ A case opened from a flag on the Monitoring page keeps which flag it came from. 
 
 ## Agents
 
-The Agents page lists the agents your recorders declared, with their versions, framework and tools, next to the agents whose runs are stored. An agent is shown as recording (declared, with runs stored), declared with no run stored, or recording without a declaration. See [Agent inventory](../guides/agents.md) for how a recorder declares.
+The Agents page lists the agents your recorders declared, with their versions, framework and tools, next to the agents whose runs are stored. An agent is shown as recording (declared, with runs stored), declared with no run stored, or recording without a declaration. See [Agent inventory](../guides/agents.md) for how a recorder declares. The **Grants in force** column lists the grants of authority under Authority that name the agent and are in force now, linked to each grant; grants that have not started yet are counted apart. It reads the grant registry, not the runs, so it shows what the agent is allowed, not what it used.
 
 A declaration is what the declarer said. It is not proof that every agent is listed or that an agent has exactly these tools; the recorded runs show what an agent called. Nothing looks for agents on your systems.
 
@@ -61,6 +61,16 @@ Owners and admins write policies. Every member can read them. The Free plan keep
 The form shows one machine check with up to three conditions. A version written another way can hold more. When you change such a policy, the form shows its machine checks as they are written and copies them into the new version unchanged, with the same ids. You can untick them to save a version without machine checks. A policy's label follows the next change that is written for it: a policy that is retired for a time and written to start again shows as scheduled during the gap.
 
 The record shows what the organisation set as policy and when. Whether an agent was given the policy is shown by the instructions recorded in each run.
+
+**Coverage** (a button on the Policies page) lists each agent the organisation knows, declared by a recorder or seen in stored runs, with the policies in force that name it (a policy that names no agent covers every agent), how many machine checks they have, and the gap: no policy, policies without a machine check, or declared tools that no check looks at. It also lists agent and tool names in policies that nothing has declared or recorded. It compares the registry with the agent list; it does not show that an agent was given a policy or follows it.
+
+Any member can record that they have read the version in force: the button "I have read version N" on the policy's page, with an optional note. The acknowledgement names the version by its hash, keeps the member, their role and the time, and is never changed or removed; a later version needs its own. The history table shows who has read each version. Acknowledgements are kept next to the policy's history, not inside the history file that `kizari policy verify` checks.
+
+**Set up changes** (a button on the Policies page) looks at the set up each run sealed in a `config.snapshot` event (by convention the model, the system prompt and the tools offered) over the last 7, 30 or 90 days. For each agent whose set up changed from one run to the next it lists the change, the policies that named the agent at that moment, and a status: no policy named the agent, no version of those policies has been written since, or a version was written after the change. Owners, admins and investigators also see which parts changed (model, system prompt, tools, with tools added and removed); this reads the payloads and is noted in the audit log as `policy.drift`. The system prompt is compared by its sha256 and never shown. Times are the recorder's clock. A newer policy version is a fact about the registry, not proof that anyone checked the policy against the new set up.
+
+**Start from a template** above the new policy form fills it with a common rule (refund, discount and payment limits, bulk email, production deploys, data export size, account closure), each with one machine check on a tool call. The tool names and fields are examples: change them to the names your agent records before saving. The tool is named only in the check, and "Tools it covers" starts empty; a check for a tool that the policy's tool list leaves out could never match, so the form refuses it. A template saves nothing by itself.
+
+**Try on stored runs** sits next to the save button while the form has a machine check. It holds the draft's checks against the runs you already keep, from the last day, 7, 30 or 90 days, as if the draft had been in force for the whole window, and lists what they would have matched. Nothing is saved: no version, no flag. When the draft is a change to a saved policy, the answer also compares it with the flags the saved policy has on the same events: which both flag, which only the draft would flag and which only the saved policy flagged. The same open rules that check arriving runs are used, and times are the recorder's. Runs are taken newest first, and one try checks at most 500 runs within about 20 seconds; past that the answer says how many runs were left out. A check that could not be made because a payload is not kept is counted, not taken as no match. A run is checked whole or left out: its payloads are counted and sized before any is opened. The result counts events; when one event matches two checks, it also says how many check matches there were. Editing the draft, or the window, hides the result until it is tried again. Owners and admins try a draft from the policy form; investigators get the same form with only the try button, since a try reads payloads; viewers do not get it. Each try is noted in the audit log.
 
 When you write a policy, the form offers your agents and their declared tools to pick for the "Agents it covers" and "Tools it covers" boxes. The boxes still take any name, so a policy can be written before its agent has recorded. A typed name that matches no declared or recorded agent is pointed out, because names are matched exactly.
 
@@ -88,6 +98,10 @@ Notices are kept and never edited. The "Now" column is read fresh each time: a r
 
 On the Starter plan and above, owners, admins and investigators get an email when monitoring records new flags or record health notices. The email is a summary: how many of each, and a link to the Monitoring page. It carries nothing from a run. Each person gets at most one summary per organisation in 15 minutes, and what arrives in between is counted in the next one. A summary that could not be delivered at first is sent together with any newer one, as one email. Each person can switch the email off under Account, Email notifications. On the Free plan flags and notices are shown in the Workbench only.
 
+### Slack and webhooks
+
+On the Growth and Enterprise plans the same alerts can also go to Slack channels and to your own HTTPS endpoints. An owner or admin adds them under Settings, Integrations. See [Slack and webhook alerts](#slack-and-webhook-alerts) below.
+
 ## Replays
 
 Agent-free replay sends the recorded model request again many times, on your organisation's own model key, and counts how often the model makes the same harmful decision. It needs no agent code, so it also works for agents hosted by a vendor.
@@ -107,9 +121,58 @@ A Kizari investigator works from a draft package that holds the case's evidence 
 
 | Page | What |
 | --- | --- |
-| API keys | Create and revoke ingest keys. See [Sending runs](sending-runs.md) |
+| API keys | Create and revoke ingest keys (see [Sending runs](sending-runs.md)) and policy keys, which let your CI push policy files (see [Policies](../guides/policies.md#keeping-policies-in-a-repository)) |
 | Signing keys | Register and revoke the public keys of your agents |
 | Members | Invite people and set roles |
 | Model providers | Keys used for replays |
+| Integrations | Connect a Langfuse Cloud project so its traces are kept as runs, connect a Claude Enterprise organisation for vendor logs, connect an AWS account to read CloudTrail and Bedrock logs into cases, and add Slack and webhook destinations for alerts (owners and admins connect; every member sees the status) |
 | Plan | This month's usage against your plan |
 | Audit log | Who did what in the organisation, including any payload access |
+
+### Langfuse
+
+An owner or admin picks the project's region (EU, US, Japan or HIPAA), pastes the project id and a secret key made for Kizari in the project's settings in Langfuse, and selects Connect. Kizari asks Langfuse once whether the key reads that project, then encrypts the key with the organisation's data key; only its last four characters are shown. Every 15 minutes Kizari reads new traces and keeps each one that has been quiet for 30 minutes as a run, marked as third party evidence: Langfuse is the source, not a signed recorder. The first pass looks back one day. The page shows how far the project has been read, the last error if Langfuse refused the key or could not be reached, the runs kept, and traces still waiting, not kept, or changed after they were kept (the kept run is not updated). Disconnect stops the reading; runs already kept stay. The page says whether a disconnect went through; when it did not, the project stays listed with the reason. A pass that started after the last good one and has not reported back is shown as not known yet, never as a good pass. Self-hosted Langfuse is not read from Kizari's side.
+
+### Slack and webhook alerts
+
+On the Growth and Enterprise plans an owner or admin adds up to 10 destinations under Settings, Integrations:
+
+- **Slack**: create an incoming webhook for the channel in your Slack workspace and paste its address (`https://hooks.slack.com/services/...`).
+- **Webhook**: an `https://` address on port 443 or 8443 that is reachable from the internet. Kizari does not send to private or internal addresses and does not follow redirects.
+
+Addresses are encrypted with your organisation's data key; only the host is shown. Each destination gets the monitoring digest (new flags and record health notices, at most one per 15 minutes), with counts and a link to Monitoring, never run content. **Send test** queues a test message. The page shows the last 10 messages per destination and what the endpoint answered. A message is delivered when the endpoint answers with a 2xx status; otherwise it is tried again after 1, 5, 30, 120 and 360 minutes, then given up.
+
+A webhook request is a JSON `POST`:
+
+```json
+{"id": "ahe_...", "type": "monitoring_alert", "created_at": "2026-12-18T12:00:00Z", "organisation": "tn_...",
+ "summary": "Monitoring recorded 2 new flags (a recorded event matched a policy check).",
+ "data": {"flags": 2, "outside_grant": 0, "no_grant": 0, "unclassified": 0, "integrity": 0, "silence": 0, "until": "..."}, "link": "https://app.kizari.us/orgs/tn_.../monitoring"}
+```
+
+`flags` is the number of new flags of every kind. `outside_grant` counts those where a recorded call went outside the grant of authority it cites, and `no_grant` those where a policy says a call needs a grant and the call cites none; the rest are policy check matches. An alert queued before flags were counted by kind has `outside_grant` and `no_grant` set to `null` and its flags under `unclassified`, because they may be of any kind. The email and the Slack message give the same counts. A flag is a rule match on what the agent recorded, not a finding.
+
+`type` is `test` for a test message. Every request carries `Kizari-Event-Id` (the same on every retry of one message, so you can drop repeats), `Kizari-Timestamp` (Unix seconds) and `Kizari-Signature: v1=<hex>`. To check it, compute the HMAC-SHA256 of the timestamp, a full stop and the raw body with the signing secret shown when the webhook was added, compare in constant time, and refuse old timestamps:
+
+```python
+import hashlib, hmac, time
+
+def from_kizari(secret: str, headers, body: bytes, tolerance: int = 300) -> bool:
+    ts = headers["Kizari-Timestamp"]
+    want = "v1=" + hmac.new(secret.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, headers["Kizari-Signature"]) and abs(time.time() - int(ts)) <= tolerance
+```
+
+The secret is shown once. To change it, remove the webhook and add it again.
+
+### Claude Enterprise
+
+On the Growth and Enterprise plans an owner or admin connects a Claude Enterprise organisation with a Compliance Access Key. A primary owner of the Claude organisation creates the key in Claude's organisation settings with `read:compliance_user_data` and no delete scope; an Admin API key does not work. Kizari asks Anthropic once whether the key reads chats, then encrypts it with your organisation's data key; only its last four characters are shown. Up to five sources can be connected. Disconnect deletes the key; vendor logs already kept with cases stay.
+
+On a case, the Vendor logs tab lets an owner, admin or investigator give a member's email and the days to look at (UTC, at most 31), list that member's chats and Claude Code sessions, pick up to 25 and import them. The search reads Anthropic's organisation-wide lists, keeps only that member's entries for the page and stores none of it. The import keeps every answer for the picked conversations byte for byte as one vendor log, labelled a vendor record, sealed on import: Anthropic's account of what its app showed, not a recording by your agent. A Claude Code session that reaches outside the days picked can only be kept whole, and the page asks before it does. Opening a vendor log shows its conversations, messages and tool calls, and every gap the vendor's answers show, such as text the vendor shortened or reasoning it removed. Vendor logs are not part of the evidence bundle yet. The same file can be read outside Kizari with `kizari vendor-log`.
+
+### AWS CloudTrail and Bedrock
+
+On the Growth and Enterprise plans an owner or admin connects an AWS account in two steps under Settings, Integrations. Starting a connection with a name shows an external ID that Kizari made and the trust policy for a role the customer creates: only Kizari's ingest role may assume it, and only with that external ID. The role needs `s3:ListBucket` on the log folders, `s3:GetObject` on the objects below them and, for a bucket encrypted with the customer's own KMS key, `kms:Decrypt`. The second step takes the role's ARN, the regions and the bucket (and prefix) CloudTrail and Bedrock write their logs to. Kizari checks that the role refuses a request without the external ID, accepts one with it, belongs to the account its ARN names and can list every log folder, and saves nothing otherwise. Once connected, the exact read policy is shown. No AWS key is given to Kizari or stored. Cancel or Disconnect stops every read; logs already kept with cases stay.
+
+On a case, an owner, admin or investigator reads up to 3 whole days (UTC) through the role. On the Findings tab, Read CloudTrail keeps the account's events in the window as one outcome export (family `cloud.api_call`); files delivered up to an hour after the window are read too. On the Vendor logs tab, Read Bedrock logs keeps the account's model calls in the window as one vendor log, shown as model calls with their operation, region, caller and tokens. Records for other accounts or outside the window are counted and left out. Without giving Kizari AWS access, a vendor log made with `kizari aws bedrock` can be uploaded on the same tab; a file that still holds another account's records or records outside its window is refused.

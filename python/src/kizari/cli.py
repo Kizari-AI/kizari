@@ -8,6 +8,7 @@ import os
 import sys
 from pathlib import Path
 
+from .customers import SALT_ENV, CustomerError, customer_key, salt_bytes
 from .crypto import LocalSigner, PublicKey
 from .store import DirBlobs, read_events
 from .verify import verify_run
@@ -805,6 +806,226 @@ def _cmd_policy(args) -> int:
     return 0 if res.ok else 1
 
 
+def _cmd_vendor_log(args) -> int:
+    from .vendorlog import VendorLogError, read_vendor_log
+
+    try:
+        log = read_vendor_log(Path(args.file).read_bytes())
+    except (OSError, VendorLogError) as e:
+        print(f"vendor log: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        out = {"summary": log.summary(), "gaps": [g.to_json() for g in log.gaps]}
+        if args.full:
+            out["conversations"] = [c.to_json() for c in log.conversations]
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+    s = log.summary()
+    who = s['subject'].get('email') or f"AWS account {s['subject'].get('account')}"
+    print(f"{s['log_id']}: {s['source']} vendor record for {who},"
+          f" {s['window']['from']} to {s['window']['to']}")
+    print(f"read through {s['requests']} requests at {s['imported_at']}; not a recording, not signed by the operator")
+    print(f"{s['conversations']} conversations, {s['messages']} messages, {s['tool_calls']} tool calls")
+    for c in log.conversations:
+        print(f"  {c.kind} {c.conversation_id}: {c.title or '(no title)'}, {len(c.messages)} messages,"
+              f" {c.tool_calls} tool calls")
+    print(f"{len(log.gaps)} gaps:")
+    for g in log.gaps:
+        where = "/".join(x for x in (g.conversation, g.message) if x)
+        print(f"  {g.what}" + (f" [{where}]" if where else "") + (f": {g.detail}" if g.detail else ""))
+    return 0
+
+
+def _aws_inputs(paths: list[str]) -> list[tuple[str, bytes]]:
+    """(name, bytes) for each file given, folders searched in name order. A folder that cannot be read fails."""
+    def fail(err: OSError) -> None:
+        raise err
+
+    out = []
+    for p in paths:
+        path = Path(p)
+        if path.is_dir():
+            found = []
+            for root, dirs, files in os.walk(path, onerror=fail):
+                dirs.sort()
+                found += [Path(root) / f for f in sorted(files) if not f.startswith(".")]
+            out += [(str(f.relative_to(path.parent)), f.read_bytes()) for f in found]
+        else:
+            out.append((path.name, path.read_bytes()))
+    return out
+
+
+def _now_utc() -> str:
+    import datetime as dt
+
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _cmd_aws_cloudtrail(args) -> int:
+    from .aws import AwsLogError, cloudtrail_export
+
+    try:
+        res = cloudtrail_export(_aws_inputs(args.files), tenant=args.tenant, account=args.account,
+                                exported_at=args.exported_at or _now_utc(), export_id=args.export_id,
+                                synthetic=args.synthetic)
+    except (OSError, AwsLogError) as e:
+        print(f"aws cloudtrail: {e}; nothing was written", file=sys.stderr)
+        return 2
+    Path(args.out).write_bytes(res.raw)
+    print(f"{res.export_id}: {res.records} CloudTrail events from {res.files} file(s) written to {args.out}"
+          " as an outcome export (family cloud.api_call)")
+    if res.duplicates:
+        print(f"{res.duplicates} event(s) delivered more than once were written once")
+    if res.other_accounts:
+        print(f"{res.other_accounts} event(s) for another AWS account were left out")
+    return 0
+
+
+def _cmd_aws_bedrock(args) -> int:
+    from .aws import AwsLogError, bedrock_vendor_log
+    from .vendorlog import read_vendor_log
+
+    try:
+        raw = bedrock_vendor_log(_aws_inputs(args.files), tenant=args.tenant, account=args.account,
+                                 window_from=args.window_from, window_to=args.window_to,
+                                 imported_at=_now_utc(), log_id=args.log_id, synthetic=args.synthetic)
+    except (OSError, AwsLogError) as e:
+        print(f"aws bedrock: {e}; nothing was written", file=sys.stderr)
+        return 2
+    Path(args.out).write_bytes(raw)
+    s = read_vendor_log(raw).summary()
+    print(f"{s['log_id']}: {s['conversations']} model calls from {s['requests']} file(s) written to {args.out}"
+          f" as a vendor log; {s['gaps']} gaps (see: kizari vendor-log {args.out})")
+    return 0
+
+
+def _json_files(top: Path) -> list[Path]:
+    """Every *.json file under ``top``. A directory that cannot be read stops the push (ValueError):
+    skipping it would send an incomplete set, and with --retire-missing retire policies whose
+    file is still there."""
+    def fail(err: OSError) -> None:
+        raise ValueError(f"cannot read {err.filename or top}: {err.strerror or err}; nothing was sent")
+
+    import stat as st_mode
+
+    out = []
+    for d, _dirs, names in os.walk(top, onerror=fail):
+        for n in names:
+            path = Path(d) / n
+            # Every entry is looked at, not only *.json: a folder that can be listed but not
+            # searched gives names whose kind cannot be read, and a folder whose kind could not
+            # be read is listed here as a name. Either would otherwise vanish from the push.
+            try:
+                info = os.stat(path)
+            except FileNotFoundError:
+                if os.path.islink(path) and not n.endswith(".json"):
+                    continue  # a dangling link that is not a policy file
+                raise ValueError(f"cannot read {path}: it is listed but cannot be opened; nothing was sent") from None
+            except OSError as e:
+                fail(e if e.filename else OSError(e.errno, e.strerror, str(path)))
+            if st_mode.S_ISDIR(info.st_mode):
+                raise ValueError(f"cannot read {path}: a folder that could not be listed; nothing was sent")
+            if n.endswith(".json") and st_mode.S_ISREG(info.st_mode):
+                out.append(path)
+    return sorted(out)
+
+
+def _policy_files(args) -> list[dict]:
+    """The policy files to push, in canonical form, each named by its path from --root (POSIX)."""
+    from .canonical import canonical_bytes
+    from .policy import PolicyError, parse_content
+
+    root = Path(args.root or ".").resolve()
+    found: list[Path] = []
+    for given in args.paths:
+        p = Path(given)
+        if p.is_dir():
+            found.extend(_json_files(p))
+        elif p.is_file():
+            found.append(p)
+        else:
+            raise ValueError(f"{given}: no such file or directory")
+    out, seen, problems = [], set(), []
+    for f in found:
+        try:
+            rel = f.resolve().relative_to(root).as_posix()
+        except ValueError:
+            raise ValueError(f"{f}: outside {root}; run from the repository root or pass --root") from None
+        if rel in seen:
+            continue
+        seen.add(rel)
+        try:
+            content = canonical_bytes(json.loads(f.read_text(encoding="utf-8"))).decode("utf-8")
+            parse_content(content)
+        except (OSError, ValueError, PolicyError) as e:
+            problems.append(f"{rel}: {e}")
+            continue
+        out.append({"path": rel, "content": content})
+    if problems:
+        raise ValueError("these files are not kizari-policy/1 or /2 policies:\n  " + "\n  ".join(problems))
+    return out
+
+
+def _git_head(root: str | None) -> str | None:
+    import subprocess
+
+    try:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root or ".", capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _cmd_policy_push(args) -> int:
+    from .account import AccountError, push_policies
+    from .canonical import sha256_hex
+
+    try:
+        files = _policy_files(args)
+    except ValueError as e:
+        print(f"policy push: {e}", file=sys.stderr)
+        return 2
+    repo = args.repo or os.environ.get("GITHUB_REPOSITORY")
+    commit = args.commit or os.environ.get("GITHUB_SHA") or _git_head(args.root)
+    ref = args.ref if args.ref is not None else os.environ.get("GITHUB_REF", "")
+    if not repo or not commit:
+        print("policy push: name the repository and commit with --repo and --commit"
+              " (GitHub Actions sets GITHUB_REPOSITORY and GITHUB_SHA)", file=sys.stderr)
+        return 2
+    source = {"repo": repo, "commit": commit.lower(), "ref": ref}
+    if not files:
+        # Never an empty push: with --retire-missing it would retire every policy from this repository.
+        print("policy push: no .json policy files found", file=sys.stderr)
+        return 2
+    if args.dry_run:
+        plan = {"source": source, "retire_missing": args.retire_missing,
+                "policies": [{"path": f["path"], "content_hash": sha256_hex(f["content"].encode("utf-8"))} for f in files]}
+        if args.json:
+            print(json.dumps(plan, indent=2))
+        else:
+            for f in plan["policies"]:
+                print(f"would send {f['path']} ({f['content_hash']})")
+            print(f"{len(files)} file(s) from {repo} at {commit}; nothing sent (--dry-run)")
+        return 0
+    creds = _creds_or_fail()
+    if creds is None:
+        return 2
+    try:
+        res = push_policies(creds, source, files, retire_missing=args.retire_missing)
+    except AccountError as e:
+        print(f"policy push: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    for p in res.get("policies", []):
+        ver = f" version {p['version']}" if p.get("version") else ""
+        print(f"{p['status']:9} {p['path']}  {p['policy_id']}{ver}")
+    print(f"{res.get('created', 0)} created, {res.get('updated', 0)} updated, {res.get('unchanged', 0)} unchanged,"
+          f" {res.get('retired', 0)} retired ({repo} at {commit})")
+    return 0
+
+
 def _cmd_policy_check(args) -> int:
     from .canonical import sha256_hex
     from .harm import decode_payloads
@@ -839,15 +1060,21 @@ def _cmd_policy_check(args) -> int:
         print(f"policy check: {e}", file=sys.stderr)
         return 2
     for res in out:
-        flagged |= bool(res["flags"])
-        incomplete |= bool(res["unreadable"] or res["undated"] or res["altered_payloads"])
+        flagged |= bool(res["flags"] or res["grant_flags"])
+        incomplete |= bool(res["unreadable"] or res["undated"] or res["altered_payloads"] or res["grant_waiting"])
         if args.json:
             continue
         for f in res["flags"]:
             print(f"{res['run']}: event {f['event_seq']} ({f['event_type']}, {f['time']}) matches check"
                   f" {f['check_id']} of version {f['version']} ({f['version_hash']})")
-        if not res["flags"]:
+        for f in res["grant_flags"]:
+            print(f"{res['run']}: event {f['event_seq']} ({f['event_type']}, {f['time']}) needs a grant under check"
+                  f" {f['check_id']} of version {f['version']} ({f['version_hash']}) and cites none")
+        if not res["flags"] and not res["grant_flags"]:
             print(f"{res['run']}: no check matched")
+        if res["grant_waiting"]:
+            print(f"{res['run']}: {len(res['grant_waiting'])} call(s) need a grant and cite none yet; the run has no"
+                  " run.end event, so a use written later may still cite one")
         if res["altered_payloads"]:
             print(f"{res['run']}: the payload of event(s) {', '.join(map(str, res['altered_payloads']))} does not"
                   " match the hash the event names; it was not used")
@@ -905,6 +1132,149 @@ def _cmd_authority(args) -> int:
                       + ("" if not c.reasons else " (" + "; ".join(c.reasons) + ")"))
     if args.json:
         print(json.dumps({"runs": out}, indent=2, sort_keys=True))
+    return 1 if bad else 0
+
+
+def _read_grant_files(paths) -> list:
+    out = []
+    for g in paths or []:
+        try:
+            out.append(json.loads(Path(g).read_text()))
+        except (OSError, ValueError) as e:
+            raise ValueError(f"{g}: {e}") from None
+    return out
+
+
+def _cmd_grant(args) -> int:
+    from .grant import check_history, check_history_anchors, load_versions
+
+    keys = [PublicKey.from_text(k) for k in args.issuer_key or []]
+    roots = _tsa_roots(args)
+    out, bad = [], False
+    for f in args.histories:
+        try:
+            raw = json.loads(Path(f).read_text())
+            h = check_history(load_versions(raw))
+        except (OSError, ValueError) as e:  # GrantError is a ValueError
+            print(f"{f}: {e}", file=sys.stderr)
+            return 2
+        d = h.as_dict(keys)
+        # Anchors a hosted registry added: each one must verify and match the history.
+        stamps, anchor_problems = check_history_anchors(raw, roots=roots)
+        # A time belongs to one exact version: matched by number and hash.
+        by_version = {(s["version"], s["hash"]): s for s in stamps}
+        for v in d["versions"]:
+            s = by_version.get((v["version"], v["hash"]))
+            v["existed_by"] = s["existed_by"] if s else None
+        if isinstance(raw, dict) and "anchors" in raw:
+            d["anchor_problems"] = anchor_problems
+        # "ok" is the whole result, the same checks as the exit code; "chain_ok" is the chain alone.
+        failed = not h.ok or bool(anchor_problems) or any(
+            v["signature"] == "bad_signature" or (v["identity"] == "key" and v["signature"] != "signed")
+            for v in d["versions"])
+        d["chain_ok"], d["ok"] = h.ok, not failed
+        bad |= failed
+        out.append({"file": f, **d})
+        if not args.json:
+            print(f"{f}: grant {h.grant_id}: {len(h.versions)} version(s), " + ("chain ok" if h.ok else
+                  "PROBLEMS: " + "; ".join(h.problems)))
+            for v in d["versions"]:
+                print(f"  v{v['version']} {v['state']} written {v['written_at']} {v['hash']}"
+                      f" identity {v['identity']}, signature {v['signature']}"
+                      + (f", existed by {v['existed_by']} (timestamp anchor)" if v["existed_by"] else ""))
+            for p in anchor_problems:
+                print(f"  anchor problem{'' if p['version'] is None else ' (v' + str(p['version']) + ')'}:"
+                      f" {p['problem']}: {p['detail']}")
+    if args.json:
+        print(json.dumps({"histories": out}, indent=2, sort_keys=True))
+    return 1 if bad else 0
+
+
+def _grant_file(path: str, what: str) -> dict:
+    """A JSON object read from a file (or - for standard input); refused before anything is sent."""
+    from .vendorlog import strict_json
+
+    try:
+        text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+        doc = strict_json(text)  # a key given twice (say limits) would otherwise keep only the last
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        raise ValueError(f"{path}: {e}") from None
+    if not isinstance(doc, dict) or not doc:
+        raise ValueError(f"{path}: {what} must be a JSON object with at least one field")
+    return doc
+
+
+def _cmd_grant_write(args) -> int:
+    from .account import AccountError, write_grant
+
+    name = f"grant {args.grant_cmd}"
+    try:
+        if args.grant_cmd == "issue":
+            body = _grant_file(args.file, "the terms")
+        elif args.grant_cmd == "amend":
+            body = {"grant_id": args.grant_id, "changes": _grant_file(args.file, "the changes")}
+        else:
+            body = {"grant_id": args.grant_id}
+    except ValueError as e:
+        print(f"{name}: {e}", file=sys.stderr)
+        return 2
+    if getattr(args, "note", None) is not None:
+        body["note"] = args.note
+    if args.by is not None:
+        body["issuer"] = {"principal": args.by, "kind": args.by_kind}
+    creds = _creds_or_fail()
+    if creds is None:
+        return 2
+    try:
+        res = write_grant(creds, args.grant_cmd, body)
+    except AccountError as e:
+        print(f"{name}: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"{res.get('grant_id')} version {res.get('version')} {res.get('state')} {res.get('hash')}")
+    return 0
+
+
+def _cmd_grant_check(args) -> int:
+    from .authority import AuthorityError, check_grants
+
+    keys = [PublicKey.from_text(k) for k in args.key or []]
+    try:
+        histories = _read_grant_files(args.grants)
+        issuer_keys = [PublicKey.from_text(k) for k in args.issuer_key or []]
+    except ValueError as e:
+        print(f"grants: {e}", file=sys.stderr)
+        return 2
+    runs, names, bad = [], [], False
+    for r in args.runs:
+        d = Path(r)
+        ev_file = d / "events.jsonl" if d.is_dir() else d
+        events = read_events(ev_file)
+        blobs = DirBlobs(ev_file.parent / "blobs")
+        res = verify_run(events, keys=keys, payloads=blobs, require_signatures=bool(keys))
+        if not res.ok:
+            print(f"{r}: run did not verify; not checked", file=sys.stderr)
+            bad = True
+            continue
+        runs.append((events, blobs))
+        names.append(r)
+    try:
+        rep = check_grants(runs, histories, require_tools=args.require or [], issuer_keys=issuer_keys)
+    except AuthorityError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    bad |= any(c.status != "authorized" for c in rep.checks)
+    if args.json:
+        print(json.dumps({"runs": names, **rep.as_dict()}, indent=2, sort_keys=True))
+    else:
+        for c in rep.checks:
+            print(f"run {c.run_id} seq {c.seq} {c.tool} grant {c.grant_ref or '-'}"
+                  f"{' v' + str(c.grant_version) if c.grant_version else ''}: {c.status}"
+                  + ("" if not c.reasons else " (" + "; ".join(c.reasons) + ")"))
+        if not rep.checks:
+            print("no tool call cites a grant or needs one")
     return 1 if bad else 0
 
 
@@ -993,6 +1363,20 @@ def _import_main(argv: list[str]) -> int:
     args = p.parse_args(argv)
     args.import_sources = sources
     return _cmd_import(args)
+
+
+def _cmd_customers_key(args) -> int:
+    try:
+        salt = salt_bytes(None)
+        if salt is None:
+            print(f"{SALT_ENV} is not set: ids are recorded as they are, with no key to compute", file=sys.stderr)
+            return 2
+        for raw in args.ids:
+            print(customer_key(raw, salt))
+    except CustomerError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1114,12 +1498,46 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument("--key", action="append", help="public key the run must be signed with (repeatable)")
     au.add_argument("--json", action="store_true")
     au.set_defaults(func=_cmd_authority)
+    gr = sub.add_parser("grant", help="check grant histories (kizari-grant/1) and the tool calls that cite them")
+    grsub = gr.add_subparsers(dest="grant_cmd", required=True)
+    gv = grsub.add_parser("verify", help="check each history's chain of versions; exit 1 on a broken chain or a"
+                                         " signature that does not verify")
+    gv.add_argument("histories", nargs="+", help="grant history JSON files (or single versions)")
+    gv.add_argument("--issuer-key", action="append", help="issuer public key to check signed versions with (repeatable)")
+    gv.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
+    gv.add_argument("--json", action="store_true")
+    gv.set_defaults(func=_cmd_grant)
+    gc = grsub.add_parser("check", help="check every tool call against the grant it cites (rule authority/0.2);"
+                                        " exit 1 if any is not authorized or undecidable")
+    gc.add_argument("runs", nargs="+", help="run directories or events.jsonl files, checked together in time order")
+    gc.add_argument("--grants", action="append", help="grant history JSON from the issuer (repeatable); grants the"
+                                                      " agent recorded in a run are used for the others")
+    gc.add_argument("--require", action="append", metavar="TOOL", help="a call to this tool must cite a grant (repeatable)")
+    gc.add_argument("--key", action="append", help="public key the runs must be signed with (repeatable)")
+    gc.add_argument("--issuer-key", action="append", help="issuer public key for grants signed by the issuer")
+    gc.add_argument("--json", action="store_true")
+    gc.set_defaults(func=_cmd_grant_check)
+    # Writing grants to the hosted registry with a grant key, from the organisation's own systems.
+    for cmd, helptext in (("issue", "issue a grant in the hosted registry from a JSON file of its terms (grant key)"),
+                          ("amend", "save changed terms of a grant as its next version (grant key)"),
+                          ("revoke", "revoke a grant from now on (grant key)")):
+        gw = grsub.add_parser(cmd, help=helptext)
+        if cmd != "issue":
+            gw.add_argument("grant_id", help="the grant to change")
+        if cmd != "revoke":
+            gw.add_argument("file", help="JSON object: the terms (issue) or the changed fields (amend); - for stdin")
+        if cmd != "issue":
+            gw.add_argument("--note", help="why (at most 500 characters for a revocation)")
+        gw.add_argument("--by", help="who approved it, as your system knows them (recorded as stated, not verified)")
+        gw.add_argument("--by-kind", choices=("human", "system"), default="human", help="with --by (default human)")
+        gw.add_argument("--json", action="store_true")
+        gw.set_defaults(func=_cmd_grant_write)
     rc = sub.add_parser("reconcile", help="compare recorded claims with independent exports (offline)")
     rc.add_argument("cases", nargs="+", help="case files (JSON) naming the claim, binding, exports and cutoff")
     rc.add_argument("--out", help="write one finding JSON per case into this directory")
     rc.add_argument("--check", help="compare each finding byte for byte with DIR/<case>.json; exit 1 on any difference")
     rc.set_defaults(func=_cmd_reconcile)
-    po = sub.add_parser("policy", help="check an exported policy history (versions, hashes, order)")
+    po = sub.add_parser("policy", help="check an exported policy history (versions, hashes, order); push policy files")
     posub = po.add_subparsers(dest="policy_cmd", required=True)
     pv = posub.add_parser("verify", help="recompute every version hash; exit 1 if anything does not match")
     pv.add_argument("history", help="policy history JSON, as exported from the Workbench")
@@ -1135,6 +1553,47 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("--head", help="hash of the latest version as recorded elsewhere")
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=_cmd_policy_check)
+    pp = posub.add_parser("push", help="send policy files (kizari-policy JSON) from a repository to the hosted"
+                                       " registry with a policy key; each changed file becomes a new version")
+    pp.add_argument("paths", nargs="+", help="policy files, or directories searched for *.json")
+    pp.add_argument("--root", help="paths are named from here (default: the current directory, the repository root)")
+    pp.add_argument("--repo", help="repository, for example acme/policies (default GITHUB_REPOSITORY)")
+    pp.add_argument("--commit", help="commit id (default GITHUB_SHA, then git rev-parse HEAD)")
+    pp.add_argument("--ref", help="branch or tag (default GITHUB_REF)")
+    pp.add_argument("--retire-missing", action="store_true",
+                    help="retire policies this repository sent before whose file is no longer sent")
+    pp.add_argument("--dry-run", action="store_true", help="check the files and show what would be sent; send nothing")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=_cmd_policy_push)
+    vl = sub.add_parser("vendor-log", help="read a vendor log (a model vendor's compliance API answers):"
+                                           " conversations, tool calls and what the vendor left out")
+    vl.add_argument("file", help="vendor log JSON, as kept with a case")
+    vl.add_argument("--json", action="store_true")
+    vl.add_argument("--full", action="store_true", help="with --json, include every conversation and message")
+    vl.set_defaults(func=_cmd_vendor_log)
+    aw = sub.add_parser("aws", help="read AWS log files you downloaded: CloudTrail into an outcome export,"
+                                    " Bedrock invocation logs into a vendor log (no AWS calls are made)")
+    awsub = aw.add_subparsers(dest="aws_cmd", required=True)
+    act = awsub.add_parser("cloudtrail", help="CloudTrail log files (S3 delivery or lookup-events JSON) to an"
+                                              " outcome export of family cloud.api_call")
+    act.add_argument("files", nargs="+", help="log files, gzipped or not, or folders holding them")
+    act.add_argument("--tenant", required=True, help="the Kizari organisation id the export is for")
+    act.add_argument("--account", required=True, help="the 12 digit AWS account; events for others are left out")
+    act.add_argument("--out", required=True, help="write the export to this file")
+    act.add_argument("--export-id", help="export id (default: derived from the files' digests)")
+    act.add_argument("--exported-at", help="time the files were exported (default: now)")
+    act.add_argument("--synthetic", action="store_true", help="mark the export as synthetic test data")
+    act.set_defaults(func=_cmd_aws_cloudtrail)
+    abr = awsub.add_parser("bedrock", help="Bedrock model invocation log files to a vendor log")
+    abr.add_argument("files", nargs="+", help="log files from the invocation log bucket, gzipped or not, or folders")
+    abr.add_argument("--tenant", required=True, help="the Kizari organisation id the log is for")
+    abr.add_argument("--account", required=True, help="the 12 digit AWS account; records for others are left out")
+    abr.add_argument("--from", dest="window_from", required=True, help="start of the window, a time with an offset")
+    abr.add_argument("--to", dest="window_to", required=True, help="end of the window (not included)")
+    abr.add_argument("--out", required=True, help="write the vendor log to this file")
+    abr.add_argument("--log-id", help="log id (default: derived from the files)")
+    abr.add_argument("--synthetic", action="store_true", help="mark the log as synthetic test data")
+    abr.set_defaults(func=_cmd_aws_bedrock)
     ag = sub.add_parser("agents", help="declare the agents you run, so policies can be written for them by name")
     agsub = ag.add_subparsers(dest="agents_cmd", required=True)
     ad = agsub.add_parser("declare", help="build an agent inventory; printed unless --out or --send is given")
@@ -1151,6 +1610,12 @@ def main(argv: list[str] | None = None) -> int:
     av.add_argument("--key", action="append", help="trusted public key, ed25519:<base64url>")
     av.add_argument("--json", action="store_true")
     av.set_defaults(func=_cmd_agents_verify)
+    cu = sub.add_parser("customers", help="end customer labels: print the key an id is recorded under")
+    cusub = cu.add_subparsers(dest="customers_cmd", required=True)
+    ck = cusub.add_parser("key", help=f"print the key each id is recorded under with the salt in {SALT_ENV}"
+                                      " (to search the Workbench for a hashed end customer); offline")
+    ck.add_argument("ids", nargs="+", help="the end customer ids, as your own system writes them")
+    ck.set_defaults(func=_cmd_customers_key)
     k = sub.add_parser("keygen", help="write a raw Ed25519 seed for local testing")
     k.add_argument("out")
     k.set_defaults(func=_cmd_keygen)

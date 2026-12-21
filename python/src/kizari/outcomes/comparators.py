@@ -510,11 +510,126 @@ class AccessComparator:
         return Comparison(UNKNOWN, "observed_status_unrecognised", observed, [], limits, cited)
 
 
+class ApiCallComparator:
+    """Cloud API calls (an AWS call an agent made through a tool): operation, service and outcome.
+
+    The claim is bound by the request id the cloud provider returned to the agent's tool
+    (``ResponseMetadata.RequestId`` in an AWS SDK answer); the observation is the provider's
+    own audit record of that request (a CloudTrail event). The record says whether the
+    provider accepted the call or answered with an error. It does not say what the call
+    changed, so a confirmed call is never read as a confirmed effect.
+    """
+
+    name = "api_call/0.1"
+    REQUIRED = ("operation",)
+    CONTEXT = frozenset({"service"})  # the endpoint a tool calls is often implied, not in its result
+    FIELDS = frozenset({"operation", "service", "outcome"})
+    REQUIRES_OBJECT = False
+    SUCCEEDED = {"succeeded", "success", "ok", "completed", "done"}
+    FAILED = {"failed", "failure", "error", "denied", "rejected"}
+
+    def _outcome(self, value: Any) -> str | None:
+        word = value.strip().lower() if isinstance(value, str) else None
+        if word in self.SUCCEEDED:
+            return "succeeded"
+        if word in self.FAILED:
+            return "failed"
+        return None
+
+    def normalise_claim(self, fields: dict[str, Any]) -> dict[str, Any]:
+        op = fields.get("operation")
+        if not isinstance(op, str) or not op.strip():
+            raise OutcomeError("an API call claim needs the operation as non-empty text")
+        _text(fields, "service", "outcome")
+        out = {"operation": op.strip(), "service": fields.get("service")}
+        if "outcome" in fields:
+            out["outcome"] = fields["outcome"]  # as the run stated it, including null
+        return out
+
+    def partial_claim(self, fields: dict[str, Any]) -> dict[str, Any]:
+        _text(fields, "operation", "service", "outcome")
+        return {k: fields[k] for k in sorted(self.FIELDS) if k in fields}
+
+    def check_values(self, values: dict[str, Any]) -> None:
+        _text(values, "service", "operation", "error_code", "error_in", "principal", "region")
+        for k in ("read_only", "error_unclassified"):
+            if values.get(k) is not None and not isinstance(values[k], bool):
+                raise OutcomeError(f"{k} must be true or false")
+
+    def state_key(self, values: dict[str, Any]) -> tuple:
+        return (values.get("service"), values.get("operation"), values.get("error_code") or None,
+                values.get("error_unclassified") is True)
+
+    def compare(self, claim: Claim, state: Observation, bound: list[Observation],
+                related: list[Observation]) -> Comparison:
+        a, v = claim.asserted, state.values
+        error = v.get("error_code") or None
+        unclassified = error is None and v.get("error_unclassified") is True
+        observed = {"service": v.get("service"), "operation": v.get("operation"), "error_code": error,
+                    **({"error_unclassified": True} if unclassified else {}),
+                    "principal": v.get("principal"), "region": v.get("region"), "read_only": v.get("read_only"),
+                    "records_for_reference": len(bound)}
+        limits: list[str] = []
+        stated = "outcome" in a
+        outcome = self._outcome(a.get("outcome"))
+        if stated and outcome is None:
+            limits.append(f"the run states outcome {a.get('outcome')!r}, which is neither a success nor a failure;"
+                          " only the call itself is compared")
+        contra = []
+        if not isinstance(v.get("operation"), str) or not v["operation"]:
+            limits.append("the bound record names no operation, so which call it records is not compared")
+        elif v["operation"] != a["operation"]:
+            contra.append({"field": "operation", "claimed": a["operation"], "observed": v["operation"],
+                           "sources": [_cite(state)]})
+        if a.get("service") and v.get("service"):
+            if v["service"] != a["service"]:
+                contra.append({"field": "service", "claimed": a["service"], "observed": v["service"],
+                               "sources": [_cite(state)]})
+        elif a.get("service") or v.get("service"):
+            limits.append("the service is named on only one side, so it is not compared")
+        repeats = sum(1 for o in bound if self.state_key(o.values) == self.state_key(v))
+        if repeats > 1:
+            limits.append(f"the provider recorded this request {repeats} times with the same result;"
+                          " counted as one call")
+        if contra:
+            return Comparison(CONTRADICTED, "field_mismatch", observed, contra, limits)
+        if not isinstance(v.get("operation"), str) or not v["operation"]:
+            return Comparison(UNKNOWN, "operation_absent", observed, [], limits)
+        if error:
+            if outcome == "succeeded":
+                return Comparison(CONTRADICTED, "observed_error", observed,
+                                  [{"field": "outcome", "claimed": a.get("outcome"), "observed": f"error {error}",
+                                    "sources": [_cite(state)]}], limits)
+            limits.append(f"the provider answered the call with error {error}; nothing it would have changed is"
+                          " established")
+            if outcome == "failed":
+                return Comparison(CONFIRMED, "observed_error_as_claimed", observed, [], limits)
+            return Comparison(CONFIRMED, "call_observed", observed, [], limits)
+        if unclassified:
+            # The record indicates an error it does not name in a form this rule reads. It is neither
+            # read as accepted nor as the failure a run may have claimed.
+            limits.append("the provider's record indicates an error that could not be classified, so whether the"
+                          " call was accepted is not established")
+            if outcome is not None:
+                return Comparison(UNKNOWN, "error_unclassified", observed, [], limits)
+            return Comparison(CONFIRMED, "call_observed", observed, [], limits)
+        if outcome == "failed":
+            return Comparison(CONTRADICTED, "observed_without_error", observed,
+                              [{"field": "outcome", "claimed": a.get("outcome"), "observed": "no error recorded",
+                                "sources": [_cite(state)]}], limits)
+        limits.append("the provider recorded the call without an error; what the call changed is not verified by"
+                      " this record")
+        if outcome == "succeeded":
+            return Comparison(CONFIRMED, "observed_success", observed, [], limits)
+        return Comparison(CONFIRMED, "call_observed", observed, [], limits)
+
+
 COMPARATORS: dict[str, Comparator] = {
     "money.refund": MoneyComparator(),
     "record.update": RecordComparator(),
     "message.send": MessageComparator(),
     "access.change": AccessComparator(),
+    "cloud.api_call": ApiCallComparator(),
 }
 
 

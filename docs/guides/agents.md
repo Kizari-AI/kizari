@@ -41,6 +41,32 @@ kizari agents declare --agent support-bot --agent-version 3 --tool lookup_order 
 
 Without `--send` the command only prints or writes the inventory. With `--send` it goes to the organisation you are logged in to (`kizari login`). `agents verify` exits 0 only when the inventory is signed by a key you gave with `--key`.
 
+## One agent, many runs: keep the id stable
+
+Each distinct `agent_id` is listed as its own agent, and a policy names agents by id. So keep the id the same for every run of the same agent, and put what changes in the fields made for it:
+
+| What changes | Where it goes | Example |
+| --- | --- | --- |
+| The session, pod or deployment | `instance` | `pod-7`, `0c8a88312389` |
+| Where it runs | `environment` | `production`, `staging`, `synthetic` |
+| The job it does | `groups` | `refunds`, `support` |
+| Your own customer it worked for | `customer` (see the end customers guide) | `acme` |
+
+```python
+recorder = Recorder(agent_id="refund-bot", agent_version="3", sink=sink,
+                    environment="production", instance=os.environ.get("POD_NAME"),
+                    groups=["refunds"])
+
+with recorder.run(trigger="ticket", instance=session_id):  # one run may name its own instance
+    ...
+```
+
+In TypeScript the options are `environment`, `instance` and `groups` on `new Recorder({...})` and on `startRun({...})`.
+
+All three are optional and go on the run.start event only when given, so a run without them is byte for byte what it was before. They are what the recorder said, signed with the run, not proof of where or for what the agent ran. A group label adds the agent to that group; it never takes it out of one.
+
+The recorder logs one warning when an `agent_id` ends in what looks like a session or customer part (a UUID, 8 or more hex characters with a digit, or 6 or more digits). It never changes the id. The Workbench lists the environments an agent ran in and how many instances ran under its name.
+
 ## Signing
 
 An inventory is signed with the key the agent's runs are signed with. A hosted organisation accepts a signed inventory only when that key is registered there and not revoked, the same rule as for events. An organisation that requires signed events also requires signed inventories. Where unsigned ones are accepted they are shown as unsigned, and an unsigned inventory never changes what a signed one declared.

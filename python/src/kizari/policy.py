@@ -8,7 +8,8 @@ applied to recorded runs.
 A policy is never edited. Every change is a new *version*, and each version
 names the hash of the one before it, so the history is a chain:
 
-    content       the exact text of the version (canonical JSON, ``kizari-policy/1``)
+    content       the exact text of the version (canonical JSON, ``kizari-policy/1``, or
+                  ``kizari-policy/2`` when a check says a tool call needs a grant)
     content_hash  sha256 of those bytes
     hash          sha256 of the version record: organisation, policy, version
                   number, previous hash, content hash, state, the time it takes
@@ -43,6 +44,10 @@ from .canonical import HASH_PREFIX, canonical_bytes
 from .harm import HarmPredicate, PredicateError
 
 CONTENT_FORMAT = "kizari-policy/1"
+#: The format a version has when one of its checks is of kind ``requires_grant``. Readers take both; a
+#: writer uses /2 only when it needs to, so a /1 version reads the same in older releases.
+CONTENT_FORMAT_2 = "kizari-policy/2"
+CONTENT_FORMATS = (CONTENT_FORMAT, CONTENT_FORMAT_2)
 HISTORY_FORMAT = "kizari-policy-history/1"
 VERSION_TAG = "kizari-policy-version/1"
 #: Rules of a sealed policy citation (kizari.sealed, finding kind "policy"). A change to what a
@@ -50,8 +55,13 @@ VERSION_TAG = "kizari-policy-version/1"
 CITATION_RULE_VERSION = "policy-citation/0.1"
 # Rules for applying a policy's machine checks to recorded events (apply_checks).
 CHECK_RULE_VERSION = "policy-check/0.1"
+# Rules for the checks that say a tool call needs a grant (apply_grant_checks).
+GRANT_CHECK_RULE_VERSION = "policy-grant/0.1"
 STATES = ("active", "retired")
-CHECK_KINDS = ("harm",)
+#: ``harm``: an event that matches is flagged. ``requires_grant`` (kizari-policy/2 only): a tool call that
+#: matches must cite a grant of authority (an ``authority.use`` child); one that cites none is flagged.
+CHECK_KINDS = ("harm", "requires_grant")
+GRANT_KIND = "requires_grant"
 MAX_TEXT = 20_000
 MAX_CONTENT_BYTES = 64_000
 
@@ -93,8 +103,8 @@ def _content(doc: Any) -> PolicyContent:
     unknown = sorted(set(doc) - {"format", "title", "text", "scope", "checks"})
     if unknown:
         raise PolicyError(f"unknown field {unknown[0]!r}")
-    if doc.get("format") != CONTENT_FORMAT:
-        raise PolicyError(f"format must be {CONTENT_FORMAT}")
+    if doc.get("format") not in CONTENT_FORMATS:
+        raise PolicyError(f"format must be {' or '.join(CONTENT_FORMATS)}")
     title = doc.get("title")
     if not isinstance(title, str) or not 2 <= len(title.strip()) <= 160 or title != title.strip():
         raise PolicyError("title must be 2 to 160 characters")
@@ -124,6 +134,11 @@ def _content(doc: Any) -> PolicyContent:
             pred = HarmPredicate.from_json(c.get("predicate"))
         except PredicateError as e:
             raise PolicyError(f"check {cid!r}: {e}") from None
+        if c["kind"] == GRANT_KIND:
+            if doc["format"] != CONTENT_FORMAT_2:
+                raise PolicyError(f"check {cid!r}: a {GRANT_KIND} check needs the format {CONTENT_FORMAT_2}")
+            if pred.event != "tool.call":
+                raise PolicyError(f"check {cid!r}: a {GRANT_KIND} check matches tool.call events")
         checks.append(Check(cid, c["kind"], pred))
     return PolicyContent(title, text, scope_out, tuple(checks))
 
@@ -155,8 +170,11 @@ def build_content(*, title: str, text: str, scope: Mapping[str, Any] | None = No
     names = {k: list(scope[k]) if isinstance(scope.get(k), (list, tuple)) else scope.get(k, []) for k in ("agents", "tools")}
     if checks is not None and not isinstance(checks, (list, tuple)):
         raise PolicyError("checks must be a list of at most 20 checks")
-    doc = {"format": CONTENT_FORMAT, "title": title, "text": text, "scope": names,
-           "checks": [dict(c) if isinstance(c, Mapping) else c for c in checks or []]}
+    listed = [dict(c) if isinstance(c, Mapping) else c for c in checks or []]
+    # /2 only when a check needs it, so a version without one is byte for byte what earlier releases wrote.
+    fmt = CONTENT_FORMAT_2 if any(isinstance(c, Mapping) and c.get("kind") == GRANT_KIND for c in listed) \
+        else CONTENT_FORMAT
+    doc = {"format": fmt, "title": title, "text": text, "scope": names, "checks": listed}
     _content(doc)
     out = canonical_bytes(doc).decode("utf-8")
     parse_content(out)
@@ -468,7 +486,8 @@ def in_force(doc: Any, at: str | dt.datetime, *, include_retired: bool = False, 
 
 # ---------------------------------------------------------------- machine checks on recorded events
 def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, agent_id: str | None = None,
-                 agent_known: bool = True, from_seq: int = 0, until_seq: int | None = None) -> dict:
+                 agent_known: bool = True, from_seq: int = 0, until_seq: int | None = None,
+                 kinds: Any = ("harm",)) -> dict:
     """Apply the machine checks of one policy to the events of one run.
 
     ``versions`` are the policy's versions in order (``version``, ``hash``, ``state``,
@@ -485,7 +504,11 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
     false, ``reason`` "agent"). A run that is known to name another agent, or none, is simply
     outside such a policy. A flag is a rule match on what the agent recorded. It is not a
     finding, and it does not say that the agent was given the policy.
+
+    Only checks of the ``kinds`` given are applied (``harm`` by default). A ``requires_grant``
+    check says more than "this event matched": see :func:`apply_grant_checks`.
     """
+    kinds = set(kinds)
     parsed = []
     for v in versions:
         parsed.append((v, parse_content(v["content"])))
@@ -509,7 +532,7 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
         if agents and agent_known and agent_id not in agents:
             continue
         for check in content.checks:
-            if e.get("type") != check.predicate.event:
+            if check.kind not in kinds or e.get("type") != check.predicate.event:
                 continue
             if agents and not agent_known:
                 unreadable.append({"event_seq": e["seq"], "check_id": check.id, "version": v["version"],
@@ -530,6 +553,44 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
     return {"rule_version": CHECK_RULE_VERSION, "flags": flags, "unreadable": unreadable, "undated": undated}
 
 
+def apply_grant_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, agent_id: str | None = None,
+                       agent_known: bool = True, closed: bool | None = None) -> dict:
+    """Apply the ``requires_grant`` checks of one policy to one run (rule ``policy-grant/0.1``).
+
+    A tool call that matches such a check (held against the version in force when it was recorded,
+    within the policy's scope, as :func:`apply_checks` does) must cite a grant of authority: an
+    ``authority.use`` event written after it as its child. Whether the grant it cites covers the call
+    is the authority rule's question (:func:`kizari.authority.check_grants`), not this one's.
+
+    A use can be written after its call (``record_use``), so a call that cites nothing is only flagged
+    once no more events are expected: when the run is ``closed``. By default a run is closed once it
+    has a ``run.end`` event; a store that has waited long enough after a run's last event may say so
+    itself. Until then such a call is listed as ``waiting``, which is neither a flag nor a pass.
+
+    The answer lists ``flags`` (a call that needs a grant and cites none, in a closed run),
+    ``waiting``, ``cited`` (calls that need a grant and cite one), ``unreadable`` and ``undated``
+    as :func:`apply_checks` reports them.
+    """
+    events = sorted(events, key=lambda e: e["seq"])
+    if closed is None:
+        closed = any(e.get("type") == "run.end" for e in events)
+    uses: dict[str, list[int]] = {}
+    for e in events:
+        if e.get("type") == "authority.use" and e.get("parent_id"):
+            uses.setdefault(e["parent_id"], []).append(e["seq"])
+    res = apply_checks(versions, events, payloads, agent_id=agent_id, agent_known=agent_known, kinds=(GRANT_KIND,))
+    flags, waiting, cited = [], [], []
+    for f in res["flags"]:
+        if any(s > f["event_seq"] for s in uses.get(f["event_id"], [])):
+            cited.append(f)
+        elif closed:
+            flags.append({**f, "reason": "no_grant_cited"})
+        else:
+            waiting.append(f)
+    return {"rule_version": GRANT_CHECK_RULE_VERSION, "closed": closed, "flags": flags, "waiting": waiting,
+            "cited": cited, "unreadable": res["unreadable"], "undated": res["undated"]}
+
+
 def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str | None = None) -> dict:
     """:func:`apply_checks` for an exported history. The history must check out first (anchors are
     not looked at here: use :func:`check_history` with timestamp roots for those). The agent is the
@@ -537,7 +598,10 @@ def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str |
     is not known, and checks of a policy for named agents are reported as not made.
 
     ``payloads`` must hold only payloads whose bytes match the hash they are filed under: the
-    caller checks that (``kizari policy check`` does), because a payload is evidence only by its hash."""
+    caller checks that (``kizari policy check`` does), because a payload is evidence only by its hash.
+
+    The checks that say a tool call needs a grant are applied too (:func:`apply_grant_checks`):
+    ``grant_flags`` and ``grant_waiting``, with the run taken as closed once it has a ``run.end`` event."""
     doc = _load(doc)
     chain = {k: v for k, v in doc.items() if k != "anchors"}
     res = check_history(chain, head=head)
@@ -552,8 +616,11 @@ def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str |
                 agent, known = (start.get("agent_id") if isinstance(start, Mapping) else None), True
             break
     out = apply_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known)
+    grants = apply_grant_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known)
     return {"rule_version": out["rule_version"],
             "policy": {"tenant_id": doc.get("tenant_id"), "policy_id": doc.get("policy_id"),
                        "versions": res.versions, "head": res.head},
             "run_id": events[0].get("run_id") if events else None, "agent_id": agent, "agent_known": known,
-            "flags": out["flags"], "unreadable": out["unreadable"], "undated": out["undated"]}
+            "flags": out["flags"], "unreadable": out["unreadable"] + grants["unreadable"], "undated": out["undated"],
+            "grant_rule_version": grants["rule_version"], "closed": grants["closed"],
+            "grant_flags": grants["flags"], "grant_waiting": grants["waiting"]}

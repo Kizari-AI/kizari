@@ -152,6 +152,23 @@ def whoami(creds: Credentials) -> dict:
     return _request("GET", creds.url + "/v1/whoami", creds.api_key)
 
 
+def push_policies(creds: Credentials, source: dict, policies: list[dict], *, retire_missing: bool = False) -> dict:
+    """Send an organisation's policy files to POST /v1/policies/sync with a policy key.
+
+    ``source`` is ``{"repo", "commit", "ref"}`` as the CI states them; ``policies`` is a list of
+    ``{"path", "content"}``. All or nothing on the server: a refused file writes no version.
+    """
+    body = {"source": source, "policies": policies, "retire_missing": retire_missing}
+    return _request("POST", creds.url + "/v1/policies/sync", creds.api_key, body, timeout=60.0)
+
+
+def write_grant(creds: Credentials, action: str, body: dict) -> dict:
+    """Issue, amend or revoke a grant of authority with a grant key (POST /v1/authority/grants,
+    /amend, /revoke). Ingest builds the version with kizari.grant and keeps it in the registry."""
+    path = {"issue": "", "amend": "/amend", "revoke": "/revoke"}[action]
+    return _request("POST", creds.url + "/v1/authority/grants" + path, creds.api_key, body)
+
+
 def push_run(creds: Credentials, run_dir: str | Path) -> dict:
     """Upload a recorded run directory (events.jsonl plus blobs/) to the hosted store.
 

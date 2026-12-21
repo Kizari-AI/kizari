@@ -11,6 +11,7 @@ from .events import (
     genesis_hash,
 )
 from .verify import Issue, VerificationResult, verify_run
+from .customers import Customer, CustomerError, current_customer, customer, customer_key
 from .recorder import (
     FileSink,
     HttpSink,
@@ -23,10 +24,14 @@ from .recorder import (
     get_recorder,
     init,
     record_approval,
+    record_grant,
     record_memory,
     record_retrieval,
+    record_revoke,
     record_tool,
+    record_use,
     run,
+    use_grant,
     wrap,
 )
 from .recorder import now, random, randint, uuid4  # noqa: A004 - deliberate names
@@ -34,6 +39,11 @@ from .recorder import now, random, randint, uuid4  # noqa: A004 - deliberate nam
 from ._version import __version__
 
 __all__ = [
+    "Customer",
+    "CustomerError",
+    "current_customer",
+    "customer",
+    "customer_key",
     "FileSink",
     "HttpSink",
     "MemorySink",
@@ -48,10 +58,14 @@ __all__ = [
     "randint",
     "random",
     "record_approval",
+    "record_grant",
     "record_memory",
     "record_retrieval",
+    "record_revoke",
     "record_tool",
+    "record_use",
     "run",
+    "use_grant",
     "uuid4",
     "wrap",
     "EVENT_TYPES",

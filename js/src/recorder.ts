@@ -16,7 +16,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { sha256Hex } from "./canonical.ts";
 import type { Signer } from "./crypto.ts";
+import { currentCustomer, type Customer, customerLabel, saltBytes } from "./customers.ts";
 import { encodePayload } from "./encode.ts";
+import { cleanGroups, cleanLabel, suffixWarning } from "./identity.ts";
 import {
   blobRef, type Envelope, eventHash, genesisHash, isKnownType, SCHEMA_VERSION, signingBytes, utcNow,
 } from "./events.ts";
@@ -44,6 +46,17 @@ export interface RecorderOptions {
   maxRetries?: number;
   clock?: () => string;
   idFactory?: () => string;
+  /**
+   * Hash end customer ids with this salt (HMAC-SHA256, at least 16 bytes) before
+   * they are recorded. Default: KIZARI_CUSTOMER_SALT, else ids are recorded as given.
+   */
+  customerSalt?: string | Uint8Array;
+  /** Where the run happened, such as "production" or "staging". */
+  environment?: string;
+  /** Which copy of the agent ran: a session, pod or deployment id. agentId stays the same. */
+  instance?: string;
+  /** Labels for the agent's job, such as "refunds". A label only adds the agent to a group. */
+  groups?: string[];
 }
 
 export interface RecordOptions {
@@ -202,12 +215,16 @@ export class Recorder {
   readonly maxRetries: number;
   readonly clock: () => string;
   readonly idFactory: () => string;
+  readonly environment?: string;
+  readonly instance?: string;
+  readonly groups: string[];
   readonly stats: RecorderStats = {
     recorded: 0, written: 0, writeFailures: 0, signFailures: 0, encodeFailures: 0, lastError: null,
   };
   private pending: Array<[Envelope, Uint8Array]> = [];
   private flushing: Promise<void> = Promise.resolve();
   private healthy = true;
+  private readonly customerSalt?: Buffer;
 
   constructor(opts: RecorderOptions) {
     if (!opts.agentId) throw new Error("agentId is required");
@@ -221,6 +238,14 @@ export class Recorder {
     this.maxRetries = opts.maxRetries ?? 3;
     this.clock = opts.clock ?? utcNow;
     this.idFactory = opts.idFactory ?? (() => newUlid());
+    // Read once, so a bad salt fails here and not inside an agent's run.
+    this.customerSalt = saltBytes(opts.customerSalt);
+    // Set up mistakes are thrown here, once, never while the agent runs.
+    this.environment = cleanLabel(opts.environment, "environment");
+    this.instance = cleanLabel(opts.instance, "instance");
+    this.groups = cleanGroups(opts.groups);
+    const hint = suffixWarning(this.agentId);
+    if (hint) console.warn(hint);
   }
 
   get actor(): string {
@@ -231,12 +256,39 @@ export class Recorder {
     return this.healthy;
   }
 
-  startRun(start: { trigger?: string; subject?: string; runId?: string; [k: string]: unknown } = {}): Run {
-    const { trigger = "", subject = "", runId, ...extra } = start;
+  /**
+   * Start a run. `customer` names the end customer it serves (an id or
+   * { id, account, kind }); without it, the one of an enclosing withCustomer(),
+   * if any. A run with neither has no `customer` key, as before.
+   */
+  startRun(start: {
+    trigger?: string; subject?: string; runId?: string; customer?: string | Customer; [k: string]: unknown;
+  } = {}): Run {
+    const { trigger = "", subject = "", runId, customer, ...extra } = start;
+    const who = customer ?? currentCustomer();
+    const label = who === undefined || who === null ? undefined : customerLabel(who, this.customerSalt);
     const run = new Run(this, runId ?? this.idFactory(), this.actor);
     const payload: Record<string, unknown> = {
-      agent_id: this.agentId, agent_version: this.agentVersion, trigger, subject, source: "sdk", ...extra,
+      agent_id: this.agentId, agent_version: this.agentVersion, trigger, subject, source: "sdk",
     };
+    // Only fields that were given: a run without them is byte for byte what it was before.
+    if (this.environment) payload.environment = this.environment;
+    if (this.instance) payload.instance = this.instance;
+    if (this.groups.length) payload.groups = [...this.groups];
+    for (const key of ["environment", "instance"] as const) {
+      if (key in extra) {
+        const v = cleanLabel(extra[key], key);
+        if (v === undefined) delete extra[key];
+        else extra[key] = v;
+      }
+    }
+    if ("groups" in extra) {
+      const g = cleanGroups(extra.groups);
+      if (g.length) extra.groups = g;
+      else delete extra.groups;
+    }
+    Object.assign(payload, extra);
+    if (label !== undefined) payload.customer = label;
     if (this.signer?.publicKey) payload.public_key = this.signer.publicKey.toText();
     run.start(payload);
     return run;

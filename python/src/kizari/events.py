@@ -26,6 +26,9 @@ EVENT_TYPES: frozenset[str] = frozenset(
         "memory.write",
         "approval.request",
         "approval.decision",
+        "authority.grant",
+        "authority.use",
+        "authority.revoke",
         "nondeterminism",
         "gap",
     }

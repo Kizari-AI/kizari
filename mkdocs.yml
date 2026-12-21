@@ -70,6 +70,7 @@ nav:
       - Harm predicates: guides/harm.md
       - Policies: guides/policies.md
       - Agent inventory: guides/agents.md
+      - End customers: guides/end-customers.md
       - Investigation reports: guides/reports.md
   - Hosted Kizari:
       - Overview and plans: hosted/overview.md

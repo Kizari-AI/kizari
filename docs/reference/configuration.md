@@ -7,6 +7,7 @@
 | `KIZARI_API_KEY` | `HttpSink` (Python and TypeScript), CLI | API key for hosted Kizari. Takes precedence over a saved login |
 | `KIZARI_INGEST_URL` | `HttpSink`, CLI | Ingest address. For hosted Kizari: `https://api.kizari.us` |
 | `KIZARI_APP_URL` | `kizari login` | Workbench address. Default `https://app.kizari.us` |
+| `KIZARI_CUSTOMER_SALT` | `Recorder` (Python and TypeScript), `kizari customers key` | Salt for hashing end customer ids (at least 16 bytes). Unset: ids are recorded as given. See [End customers](../guides/end-customers.md) |
 | `KIZARI_NO_HINTS` | CLI | Set to `1` to turn off the one-line hint about `kizari login` |
 
 The names `KIZARI_KEY_FILE` and similar used in examples in this documentation are your own application's settings, not variables the package reads. The signing key is always passed explicitly as a `signer`.
@@ -43,8 +44,8 @@ The packages collect no usage data.
 
 | Thing | Version |
 | --- | --- |
-| `kizari` (PyPI) | 0.2.0, Python 3.10 to 3.13 |
-| `@kizari/recorder` (npm) | 0.2.0, Node 20 or later |
+| `kizari` (PyPI) | 0.3.0, Python 3.10 to 3.13 |
+| `@kizari/recorder` (npm) | 0.3.0, Node 20 or later |
 | Event schema | 0.1 |
 | Evidence bundle | 0.1, and 0.2 when findings or exhibits are sealed |
 | Anchor | `kizari-anchor/0.1` |

@@ -14,6 +14,7 @@ Authentication: `Authorization: Bearer <API key>` on every request. See [Sending
 | `GET /v1/whoami` | any | Which organisation and key the request is using |
 | `POST /v1/events` | any ingest key | Send a batch of events and payloads |
 | `POST /v1/agents` | any ingest key | Declare an agent: its id, version, framework and tool names |
+| `POST /v1/policies/sync` | policy key | Write policy versions from a repository's files |
 | `GET /v1/runs/{run_id}` | ingest key, not send only | Summary of a run |
 | `GET /v1/runs/{run_id}/events` | ingest key, not send only | The run's event envelopes, in order. No payloads |
 
@@ -24,6 +25,18 @@ Authentication: `Authorization: Bearer <API key>` on every request. See [Sending
 ```
 
 `send_only` is present only for send only keys.
+
+### POST /v1/policies/sync
+
+Used by `kizari policy push`. The body names the source and carries every policy file:
+
+```json
+{"source": {"repo": "acme/policies", "commit": "4f2c...", "ref": "refs/heads/main"},
+ "policies": [{"path": "policies/refunds.json", "content": "{\"checks\":[],\"format\":\"kizari-policy/1\",...}"}],
+ "retire_missing": false}
+```
+
+At most 100 files; a path is at most 300 characters, and the repository name and each path together at most 405, so every version's note can name its source in full. With `retire_missing`, removed files are retired first, so renaming a file at your plan's limit works in one push. The answer lists each file with its policy id and `created`, `updated`, `unchanged` or `retired`, and the counts. The push is all or nothing: a file that is not a valid policy (422 `bad_content`, the message starts with its path) or a plan over its cap (409 `plan_limit`) writes nothing. Only a policy key may call it; any other key gets 403.
 
 ### POST /v1/events
 

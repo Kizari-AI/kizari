@@ -16,6 +16,7 @@ from kizari.cli import main as cli_main
 from kizari.importers import (
     CORE_TYPES,
     EVIDENCE_LABEL,
+    import_langfuse,
     import_langfuse_file,
     import_langsmith_file,
     import_otel_file,
@@ -34,6 +35,18 @@ def payloads(run, type_):
     return [(e, json.loads(run.blobs[e["payload_hash"]])) for e in run.events if e["type"] == type_]
 
 
+def _v2_page():
+    """The same trace as GET /api/public/v2/observations returns it: flat rows, one page.
+
+    The v2 API has no trace object: the trace's name comes as traceName on each row
+    (field group trace_context), and rows are sorted by start time, newest first.
+    """
+    trace = json.loads((FIX / "langfuse_trace.json").read_text())
+    rows = [dict(o, traceName=trace["name"]) for o in trace["observations"]]
+    rows.sort(key=lambda o: o["startTime"], reverse=True)
+    return {"data": rows, "meta": {"cursor": None}}
+
+
 def iso_ms(ns):  # Langfuse fixtures carry milliseconds
     return normalize_ts(iso_from_unix_nanos(ns)[:23] + "Z")
 
@@ -48,6 +61,7 @@ SOURCES = {
     "langsmith": (lambda: import_langsmith_file(FIX / "langsmith_runs.json"), iso_us),
     "langfuse": (lambda: import_langfuse_file(FIX / "langfuse_trace.json"), iso_ms),
     "langfuse_blob": (lambda: import_langfuse_file(FIX / "langfuse_blob_export.jsonl"), iso_ms),
+    "langfuse_v2": (lambda: import_langfuse(_v2_page()), iso_ms),
 }
 
 
@@ -204,3 +218,42 @@ def test_import_cli(tmp_path, capsys):
 ])
 def test_normalize_ts(value, expected):
     assert normalize_ts(value) == expected
+
+
+def test_a_synced_trace_gets_the_same_ids_every_time():
+    """A sync that imports a trace again (a retry after a crash) must write the same run.
+
+    With run_id_for, the run id comes from the caller and every event id from the run id and
+    the event's place, so the store sees the second upload as a repeat of the first.
+    Without it, each import is a new run, as before.
+    """
+    first = import_langfuse(_v2_page(), run_id_for=lambda tid: f"lf-test-{tid}")[0]
+    again = import_langfuse(_v2_page(), run_id_for=lambda tid: f"lf-test-{tid}")[0]
+    assert first.writer.run_id == "lf-test-lf-trace-0001"
+    assert first.events == again.events
+    assert [e["event_id"] for e in first.events][:2] == ["lf-test-lf-trace-0001.0", "lf-test-lf-trace-0001.1"]
+    assert verify_run(first.events, payloads=first.blobs, require_signatures=False).ok
+    plain = import_langfuse(_v2_page())[0], import_langfuse(_v2_page())[0]
+    assert plain[0].writer.run_id != plain[1].writer.run_id
+
+
+def test_v2_rows_without_an_agent_observation_take_the_trace_name():
+    rows = [r for r in _v2_page()["data"] if r["type"] != "AGENT"]
+    for r in rows:
+        r.pop("parentObservationId", None)
+    run = import_langfuse({"data": rows, "meta": {}})[0]
+    assert json.loads(run.blobs[run.events[0]["payload_hash"]])["agent_id"] == "refund-bot"
+
+
+def test_rows_with_equal_times_import_the_same_whatever_their_order():
+    """A retry may get the same rows in another order; equal times must not change the events."""
+    rows = [r for r in _v2_page()["data"] if r["type"] == "TOOL"][:1]
+    twin = dict(rows[0], id="obs-tool-twin", name="second_tool", input={"x": 2})
+    page = [rows[0], twin]
+    ids = lambda tid: f"lf-test-{tid}"  # noqa: E731
+    a = import_langfuse(page, run_id_for=ids)[0]
+    b = import_langfuse(list(reversed(page)), run_id_for=ids)[0]
+    assert a.events == b.events and dict(a.blobs) == dict(b.blobs)
+    calls = [json.loads(a.blobs[e["payload_hash"]]) for e in a.events if e["type"] in ("tool.call", "tool.result")]
+    # both calls start together and both results end together; the observation id breaks the tie
+    assert [c["call_id"] for c in calls] == [rows[0]["id"], "obs-tool-twin", rows[0]["id"], "obs-tool-twin"]

@@ -42,7 +42,7 @@ with kizari.run(trigger="support_ticket", subject="ticket:8812") as run:
 print(run.run_id)
 ```
 
-- `trigger` says what started the run, `subject` what it is about. Extra keyword arguments go into the `run.start` payload. Pass `run_id=` to choose the id yourself.
+- `trigger` says what started the run, `subject` what it is about. Extra keyword arguments go into the `run.start` payload. Pass `run_id=` to choose the id yourself. Pass `customer=` to label the end customer the run served (see [End customers](../guides/end-customers.md)).
 - The run ends as `completed`, or as `error` with the exception text if the block raises. The exception is re-raised.
 - `kizari.current_run()` returns the run for the current context, or `None`.
 - Outside a run, every wrapper and decorator passes calls straight through.
@@ -55,6 +55,10 @@ print(run.run_id)
 | Functions decorated with `@kizari.record_tool` (sync or async) | `tool.call`, `tool.result` (or the error) |
 | `kizari.record_retrieval(query, documents, source="retriever")` | `retrieval.result` |
 | `kizari.record_approval(action, details, decision, approver, reason="", request_id=None)` | `approval.request` and `approval.decision` |
+| `kizari.record_grant(grant, source="")` | `authority.grant` (the grant is checked first) |
+| `with kizari.use_grant(grant_id, object=..., amount=..., currency=..., payee=...):` | `authority.use` after each `tool.call` inside the block |
+| `kizari.record_use(call_id, grant_id, **facts)` | `authority.use` for a call recorded elsewhere |
+| `kizari.record_revoke(grant_id, reason="", source="")` | `authority.revoke` |
 | `kizari.record_memory(op, key, value=None, store="default")` with `op` `"read"` or `"write"` | `memory.read` or `memory.write` |
 | `kizari.now()`, `kizari.uuid4()`, `kizari.random()`, `kizari.randint()`; or `kizari.capture_nondeterminism()` to patch `uuid.uuid4` and `random` | `nondeterminism` |
 | `run.snapshot_config(...)` | `config.snapshot` |

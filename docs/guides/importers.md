@@ -17,7 +17,7 @@ Imported runs are always unsigned third-party evidence. Their chain is built at 
 | --- | --- | --- |
 | OpenTelemetry | OTLP/JSON with GenAI semantic convention spans (hex or base64 ids, content as strings or structured values) | `chat` and similar to model.request and model.response, `execute_tool` to tool.call and tool.result, `retrieval`, memory operations, `invoke_agent` |
 | LangSmith | JSON or JSONL of runs from `list_runs` or a bulk export | `llm`, `tool` and `retriever` runs; the root run sets the run bounds |
-| Langfuse | Traces with observations from the public API, or blob storage export rows | `GENERATION`, `TOOL`, `RETRIEVER`, `EVENT`, `GUARDRAIL`, root `AGENT` |
+| Langfuse | Observation rows from the public API (`GET /api/public/v2/observations`, one row each or a whole page), traces with nested observations from the older trace API, or blob storage export rows | `GENERATION`, `TOOL`, `RETRIEVER`, `EVENT`, `GUARDRAIL`, root `AGENT` |
 
 Every imported run gets a completeness score: the share of eight core event types present (`config.snapshot`, `model.request`, `model.response`, `tool.call`, `tool.result`, `retrieval.result`, `approval.decision`, `nondeterminism`). The missing types, and any content the source did not capture, are listed in a `gap` event.
 

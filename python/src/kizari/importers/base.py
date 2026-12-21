@@ -179,7 +179,13 @@ class ImportSource:
     add_arguments: Callable[[Any], None] | None = None
     description: str = ""
 
-def build_run(draft: RunDraft) -> ImportedRun:
+def build_run(draft: RunDraft, *, run_id: str | None = None) -> ImportedRun:
+    """Chain a draft into a run.
+
+    With ``run_id`` the run takes that id and each event the id ``<run_id>.<n>`` (n counts
+    from 0 in chain order), so importing the same trace again writes the same events. A sync
+    that retries a trace relies on this; a plain import leaves it out and gets fresh ids.
+    """
     records = sorted(draft.records, key=lambda r: (ts_key(r.ts), r.order))
     present = sorted({r.type for r in records} & set(CORE_TYPES))
     missing = [t for t in CORE_TYPES if t not in present]
@@ -196,7 +202,11 @@ def build_run(draft: RunDraft) -> ImportedRun:
         last_ts = records[-1].ts
 
     actor = f"import:{draft.source}"
-    w = RunWriter(actor=actor, signer=None)
+    if run_id is None:
+        w = RunWriter(actor=actor, signer=None)
+    else:
+        counter = iter(range(1 << 62))
+        w = RunWriter(actor=actor, signer=None, run_id=run_id, id_factory=lambda: f"{run_id}.{next(counter)}")
     w.append("run.start", {
         "agent_id": draft.agent_id,
         "trigger": "import",

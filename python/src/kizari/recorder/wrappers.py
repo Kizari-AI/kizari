@@ -340,3 +340,49 @@ def record_memory(op: str, key: str, value: Any = None, store: str = "default") 
     if op not in ("read", "write"):
         raise ValueError("op must be 'read' or 'write'")
     return run.record(f"memory.{op}", {"store": store, "key": key, "value": value})
+
+
+def record_grant(grant: Any, *, source: str = "") -> str | None:
+    """Record a grant of authority the agent holds (``authority.grant``), as a ``kizari-grant/1`` version.
+
+    The version is checked first (a malformed one raises ``kizari.grant.GrantError``). In the run it is the
+    agent's own copy: the authority check labels it so, and prefers the issuer's exported history when given.
+    ``source`` says where the agent got it (for example "workbench" or "oauth").
+    """
+    from ..grant import parse_version
+
+    v = parse_version(grant)
+    run = _run_or_none()
+    if run is None:
+        return None
+    payload = {"grant": v.doc, "grant_hash": v.hash}
+    if source:
+        payload["source"] = source
+    return run.record("authority.grant", payload)
+
+
+def record_revoke(grant_id: str, reason: str = "", source: str = "") -> str | None:
+    """Record that the agent learned a grant was revoked (``authority.revoke``), for example a refused token."""
+    if not isinstance(grant_id, str) or not grant_id:
+        raise ValueError("grant_id is required")
+    run = _run_or_none()
+    if run is None:
+        return None
+    return run.record("authority.revoke", {"grant_id": grant_id, "reason": reason, "source": source})
+
+
+def record_use(call_id: str, grant_id: str, **facts: Any) -> str | None:
+    """Cite a grant for a tool call already recorded (``call_id``), when ``use_grant`` cannot wrap the call.
+
+    ``facts`` may be grant_hash, object, amount, amount_minor, currency and payee.
+    """
+    unknown = sorted(set(facts) - {"grant_hash", "object", "amount", "amount_minor", "currency", "payee"})
+    if unknown:
+        raise ValueError(f"unknown facts {unknown}")
+    if not call_id or not isinstance(grant_id, str) or not grant_id:
+        raise ValueError("call_id and grant_id are required")
+    run = _run_or_none()
+    if run is None:
+        return None
+    payload = {"grant_id": grant_id, **{k: v for k, v in facts.items() if v is not None}}
+    return run.record("authority.use", payload, parent_id=call_id)

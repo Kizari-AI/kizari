@@ -2,9 +2,12 @@
 
 Accepted inputs, as JSON or JSONL:
 
-* traces with nested observations, as returned by the public API
-  ``GET /api/public/traces/{id}`` (camelCase fields: traceId, startTime,
-  parentObservationId, modelParameters, usageDetails)
+* observation rows of the public API ``GET /api/public/v2/observations``
+  (camelCase fields: traceId, startTime, parentObservationId, modelParameters,
+  usageDetails; the trace's name as traceName), one row each or a page
+  ``{"data": [...], "meta": {...}}``. Langfuse Cloud removed the older trace
+  reads (``GET /api/public/traces/{id}``) in November 2026.
+* traces with nested observations, as the older trace read returned them
 * flat observation rows, as written by the blob storage export (snake_case
   fields: trace_id, start_time, parent_observation_id, model_parameters,
   usage_details), optionally mixed with trace rows
@@ -22,7 +25,7 @@ CHAIN, RETRIEVER, EVALUATOR, EMBEDDING, GUARDRAIL.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .base import (
     ImportedRun,
@@ -31,6 +34,8 @@ from .base import (
     first,
     load_json_or_jsonl,
     maybe_json,
+    normalize_ts,
+    ts_key,
 )
 
 SOURCE = "langfuse"
@@ -108,7 +113,22 @@ def _observation(draft: RunDraft, o: dict) -> None:
         draft.ended = _g(o, "endTime") or draft.ended
 
 
-def import_langfuse(data: str | bytes | list[dict] | dict) -> list[ImportedRun]:
+def _stable(o: dict) -> tuple:
+    start = _g(o, "startTime")
+    try:
+        when = ts_key(normalize_ts(start)) if start is not None else ("", "")
+    except (ValueError, TypeError):
+        when = ("", str(start))
+    return (when, str(o.get("id")))
+
+
+def import_langfuse(data: str | bytes | list[dict] | dict, *,
+                    run_id_for: Callable[[str], str] | None = None) -> list[ImportedRun]:
+    """Runs from Langfuse rows, one per trace.
+
+    ``run_id_for`` maps a Langfuse trace id to the run id to use; every event id then follows
+    from it (see :func:`build_run`). A sync passes it so a retried trace is the same run.
+    """
     if isinstance(data, (str, bytes)):
         items = load_json_or_jsonl(data.decode() if isinstance(data, bytes) else data)
     else:
@@ -136,12 +156,21 @@ def import_langfuse(data: str | bytes | list[dict] | dict) -> list[ImportedRun]:
             if isinstance(o, dict):
                 o.setdefault("traceId", tid)
                 observations.append(o)
+    # A stable order before drafting: records with equal times keep the order they were added
+    # in, so rows that come in another order (a retried read, another page size) must still
+    # give the same run. Each observation's own records (request before response) stay together.
+    observations.sort(key=_stable)
     for o in observations:
-        _observation(draft_for(str(_g(o, "traceId"))), o)
+        d = draft_for(str(_g(o, "traceId")))
+        name = _g(o, "traceName")
+        if name and d.agent_id == "unknown":
+            d.agent_id = str(name)
+        _observation(d, o)
     for d in drafts.values():
         errs = [r for r in d.records if r.payload.get("error")]
         d.outcome = "error" if errs else "completed"
-    return [build_run(d) for d in drafts.values() if d.records]
+    return [build_run(d, run_id=run_id_for(d.source_trace_id) if run_id_for else None)
+            for d in drafts.values() if d.records]
 
 
 def import_langfuse_file(path: str | Path) -> list[ImportedRun]:

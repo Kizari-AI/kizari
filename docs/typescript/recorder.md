@@ -52,6 +52,8 @@ const result = await recorder.run({ trigger: "api", subject: "ticket-1001" }, as
 
 Inside the function, `currentRun()` (exported from the package) returns the run for the current async context, so code deeper in your agent can record without passing `run` around.
 
+To label the end customer a run served, pass `customer` (an id, or `{ id, account }`) or wrap the work in `withCustomer()`. See [End customers](../guides/end-customers.md).
+
 For a run that spans callbacks you cannot wrap in one function, use `recorder.startRun({...})`, then `run.end()` and `await recorder.flush()`.
 
 ## Run methods

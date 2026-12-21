@@ -143,6 +143,38 @@ These are the rules of comparator `access/0.2`. A finding names the comparator t
 
 There is no adapter for an identity provider yet.
 
+## Family `cloud.api_call`
+
+A claim says an agent's tool made one call to a cloud provider's API. `ref` is the request id the provider returned to the tool (for AWS, `ResponseMetadata.RequestId` in an SDK answer, or the `x-amzn-RequestId` header). There is no `object_ref`. `values` holds `operation` and optionally `service`, `error_code`, `principal`, `region` and `read_only`.
+
+- `operation`: the API operation, as the provider names it (`PutObject`, `Converse`). Compared as written. Another operation under the same request id contradicts the claim. A record with no operation confirms nothing (reason `operation_absent`).
+- `service`: the endpoint, for example `s3.amazonaws.com`. Compared when both sides give one; otherwise the finding says it was not compared. A case file may give it as a constant, since a tool often implies it.
+- `error_code`: the error the provider answered with. `error_unclassified: true` says the record indicates an error but gives no code this rule can read. Then a stated success or failure is `unknown` (reason `error_unclassified`): the call is read neither as accepted nor as failed. A claim may map the run's own `outcome`: `succeeded`, `success`, `ok`, `completed` and `done` read as a stated success; `failed`, `failure`, `error`, `denied` and `rejected` as a stated failure. A stated success with an error recorded is contradicted (`observed_error`). A stated failure with no error recorded is contradicted (`observed_without_error`). A stated failure with an error is confirmed (`observed_error_as_claimed`). With no outcome stated, or one that is neither, the call itself is confirmed (`call_observed`) and the finding names any error.
+- A record without an error confirms that the provider accepted the call. It never confirms what the call changed: an accepted `PutObject` does not show which bytes were written, and the finding says so.
+- `principal`, `region` and `read_only` are shown in the finding as the provider recorded them and are not compared.
+- A case file can map only `operation`, `service` and `outcome` from the run (besides the reference).
+
+### AWS CloudTrail, mapping `aws-cloudtrail/0.1`
+
+`kizari aws cloudtrail FILES --tenant T --account A --out export.json` (or `kizari.aws.cloudtrail_export`) reads CloudTrail log files: the gzipped files a trail delivers to S3, the JSON that `aws cloudtrail lookup-events` prints, or a JSON list of events. Nothing is fetched from AWS.
+
+| CloudTrail field | Export field |
+| --- | --- |
+| `eventID` | `record_id` |
+| `requestID` | `ref` (an event without one cannot be bound) |
+| `eventTime` | `observed_at` |
+| `eventSource` | `values.service` |
+| `eventName` | `values.operation` |
+| `errorCode`, else `responseElements.errorCode` (also `ErrorCode`, `error_code`) | `values.error_code` (with `error_in: response_elements` for the second) |
+| any other error indication (`errorMessage`, or an error key in `responseElements` without a usable code) | `values.error_unclassified: true` |
+| `userIdentity.arn` | `values.principal` |
+| `awsRegion` | `values.region` |
+| `readOnly` | `values.read_only` |
+
+Each record also carries `raw`: the file it came from, that file's SHA-256 as received and the event's position in it. Request and response parameters, error messages and every other field stay in the source file and are never copied. Only events whose `recipientAccountId` is the account named are written. Events naming another account are left out and counted in the header (`other_accounts_left_out`), so an organisation trail can be read for one account. Events naming no recipient are left out too and counted apart (`no_account_left_out`): the caller can belong to another account than the one that received the call, so the recipient is never inferred. An event read twice (from two files, or a delivery and a lookup) is written once; two events under one `eventID` that differ anywhere, parameters included, refuse the whole set, and the error names only the `eventID`. Event times keep their fractions to nanoseconds, so an event just after a cutoff is never rounded onto it. The export id defaults to `aws-cloudtrail-` and the first 16 hex digits of a digest over the files' digests, so the same files give the same id.
+
+Calls to the Bedrock model runtime (`InvokeModel`, `Converse` and their streaming forms) are CloudTrail management events, so a claimed model call can be checked this way too. What the model said is in Bedrock's own invocation logs, read as a vendor log (see `vendor-logs.md`).
+
 ## Keeping the source bytes
 
 A mapping can only be checked against what the source actually said. Keep the response body a record was read from byte for byte next to the export, name each by its SHA-256, and for each record note which body it came from and where in it.

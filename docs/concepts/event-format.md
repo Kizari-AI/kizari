@@ -35,10 +35,15 @@ Each run is an ordered list of events. The JSON Schema is in the Python package 
 | `memory.read`, `memory.write` | Agent memory is read or written | `store`, `key`, `value` |
 | `approval.request` | An action is put to an approver | `action`, `details`, `approver`, `request_id` |
 | `approval.decision` | The approver answers | `decision` (`approved` or `rejected`), `approver`, `reason`, `request_id` |
+| `authority.grant` | The agent holds a grant of authority (its own copy) | `grant` (a `kizari-grant/1` version), `grant_hash`, `source` |
+| `authority.use` | A tool call cites a grant; written as the call's child | `grant_id`, `grant_hash`, `object`, `amount` or `amount_minor`, `currency`, `payee` |
+| `authority.revoke` | The agent learns a grant was revoked | `grant_id`, `reason`, `source` |
 | `nondeterminism` | The agent reads a clock, a random number or a new id | The value read |
 | `gap` | Events were lost or a source did not capture something | What is missing |
 
 Types that start with `x.` are extensions. Verifiers accept them and check them like any other event.
+
+The three `authority.*` types were added in 0.3.0. A `kizari verify` from 0.2.0 or earlier reports them as unknown types, so verify runs that use them with 0.3.0 or later.
 
 ## Canonical bytes and hashes
 

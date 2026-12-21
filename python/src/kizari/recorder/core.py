@@ -34,7 +34,9 @@ from typing import Any, Callable, Iterator
 
 from ..canonical import sha256_hex
 from ..crypto import Signer
+from ..customers import current_customer, label as customer_label, salt_bytes
 from ..events import SCHEMA_VERSION, blob_ref, event_hash, genesis_hash, is_known_type, signing_bytes, utc_now
+from ..identity import clean_groups, clean_label, suffix_warning
 from ..ids import new_ulid
 from .encode import encode_payload
 from .redact import Redactor
@@ -50,6 +52,7 @@ CAPTURED_TYPES = (
 
 _current_run: contextvars.ContextVar["Run | None"] = contextvars.ContextVar("kizari_run", default=None)
 _suspended: contextvars.ContextVar[bool] = contextvars.ContextVar("kizari_suspended", default=False)
+_active_grant: contextvars.ContextVar["dict | None"] = contextvars.ContextVar("kizari_grant", default=None)
 
 
 class RecorderUnavailable(RuntimeError):
@@ -129,7 +132,12 @@ class Run:
                 self._dropped.clear()
             event_id = self._enqueue(event_type, data, actor or self.actor, parent_id, ts)
             self.types_seen.add(event_type)
-            return event_id
+        if event_type == "tool.call":
+            use = _active_grant.get()
+            if use is not None:
+                # A tool called inside kizari.use_grant(...) cites that grant: the use is the call's child.
+                self.record("authority.use", use, parent_id=event_id)
+        return event_id
 
     def _enqueue(self, event_type: str, data: bytes, actor: str, parent_id: str | None, ts: str) -> str:
         event_id = self.recorder.id_factory()
@@ -201,9 +209,22 @@ class Recorder:
     max_retries: int = 3
     clock: Callable[[], str] = utc_now
     id_factory: Callable[[], str] = new_ulid
+    customer_salt: str | bytes | None = field(default=None, repr=False)
+    environment: str | None = None
+    instance: str | None = None
+    groups: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        # Read once, so a bad salt fails here and not inside an agent's run. None: ids as given.
+        self._customer_salt = salt_bytes(self.customer_salt)
         self.fail_closed_tools = frozenset(self.fail_closed_tools)
+        # Set up mistakes are raised here, once, never while the agent runs.
+        self.environment = clean_label(self.environment, "environment")
+        self.instance = clean_label(self.instance, "instance")
+        self.groups = clean_groups(self.groups)
+        hint = suffix_warning(self.agent_id)
+        if hint:
+            log.warning(hint)
         self._queue: queue.Queue = queue.Queue()
         # Inventories have their own small queue and thread: a sink that is slow to take one
         # must never hold up the events, which are the evidence.
@@ -228,8 +249,8 @@ class Recorder:
     # ------------------------------------------------------------ runs
     @contextlib.contextmanager
     def run(self, *, trigger: str = "", subject: str = "", run_id: str | None = None,
-            **start: Any) -> Iterator[Run]:
-        r = self.start_run(trigger=trigger, subject=subject, run_id=run_id, **start)
+            customer: Any = None, **start: Any) -> Iterator[Run]:
+        r = self.start_run(trigger=trigger, subject=subject, run_id=run_id, customer=customer, **start)
         token = _current_run.set(r)
         try:
             yield r
@@ -243,10 +264,36 @@ class Recorder:
             self._types_seen |= r.types_seen
 
     def start_run(self, *, trigger: str = "", subject: str = "", run_id: str | None = None,
-                  **start: Any) -> Run:
+                  customer: Any = None, **start: Any) -> Run:
+        """Start a run. ``customer`` names the end customer it serves (an id, a mapping or
+        ``kizari.Customer``); without it, the one of an enclosing ``kizari.customer()`` block, if any.
+        A run with neither has no ``customer`` key, as before."""
+        if customer is None:
+            customer = current_customer()
+        cust = None if customer is None else customer_label(customer, self._customer_salt)
         r = Run(self, run_id or self.id_factory(), self.actor)
         payload = {"agent_id": self.agent_id, "agent_version": self.agent_version, "trigger": trigger,
-                   "subject": subject, "source": "sdk", **start}
+                   "subject": subject, "source": "sdk"}
+        # Only fields that were given: a run without them is byte for byte what it was before.
+        if self.environment:
+            payload["environment"] = self.environment
+        if self.instance:
+            payload["instance"] = self.instance
+        if self.groups:
+            payload["groups"] = list(self.groups)
+        # One run may name its own instance or environment (a session id known only now).
+        for key in ("environment", "instance"):
+            if key in start:
+                start[key] = clean_label(start[key], key)
+                if start[key] is None:
+                    del start[key]
+        if "groups" in start:
+            start["groups"] = list(clean_groups(start["groups"]))
+            if not start["groups"]:
+                del start["groups"]
+        payload.update(start)
+        if cust is not None:
+            payload["customer"] = cust
         if self.signer is not None and hasattr(self.signer, "public_key"):
             payload["public_key"] = self.signer.public_key.to_text()
         data = encode_payload(payload, None, "run.start")
@@ -443,6 +490,26 @@ def init(agent_id: str, **kwargs: Any) -> Recorder:
 
 def get_recorder() -> Recorder | None:
     return _default
+
+
+@contextlib.contextmanager
+def use_grant(grant_id: str, *, grant_hash: str | None = None, object: str | None = None,  # noqa: A002
+              amount: Any = None, amount_minor: int | None = None, currency: str | None = None,
+              payee: str | None = None) -> Iterator[None]:
+    """Every tool call recorded inside this block cites ``grant_id`` (an ``authority.use`` event).
+
+    The facts given (object, amount, currency, payee) are what the agent states about the action; the
+    authority check compares them with the grant's scope and limits. Blocks nest; the inner one wins.
+    """
+    if not isinstance(grant_id, str) or not grant_id:
+        raise ValueError("grant_id is required")
+    use = {"grant_id": grant_id, "grant_hash": grant_hash, "object": object, "amount": amount,
+           "amount_minor": amount_minor, "currency": currency, "payee": payee}
+    token = _active_grant.set({k: v for k, v in use.items() if v is not None})
+    try:
+        yield
+    finally:
+        _active_grant.reset(token)
 
 
 def current_run() -> Run | None:

@@ -20,6 +20,8 @@ The text of a version is JSON in the format `kizari-policy/1`:
 
 `text` is the rule in plain words. `checks` is optional: each one is a [harm predicate](harm.md) that describes what a breach looks like in a recorded run. A policy with no checks is a written record only.
 
+A check of kind `requires_grant` says instead that a tool call it matches needs a [grant of authority](authority.md) (see [Calls that need a grant](#calls-that-need-a-grant)). A version with such a check has the format `kizari-policy/2`; every other version is still written as `kizari-policy/1`, byte for byte as before. Releases before the one that added `/2` refuse a `/2` version, so upgrade before you check a history that holds one.
+
 Around that text, a version records its number, the hash of the version before it, whether it is `active` or `retired`, the time it takes effect, the time it was written and who wrote it. The version hash covers all of these, so none can be changed afterwards without the hash changing.
 
 ## Checking a history
@@ -102,6 +104,63 @@ Each event is held against the version that had taken effect by the time the rec
 A match is a flag. It says that a check matched what the agent recorded, by the recorder's clock. It is not a finding, and it does not say that the agent was given the policy or that harm was done.
 
 The hosted service runs the same function on every run as it arrives and lists the flags under Monitoring in the Workbench. It only keeps the record. Nothing an agent does is blocked, delayed or refused because of a check.
+
+## Calls that need a grant
+
+A policy can say that a tool call needs a grant of authority, for example "every refund over 100 USD is made under a grant":
+
+```json
+{"id": "refund-needs-grant", "kind": "requires_grant",
+ "predicate": {"v": 1, "event": "tool.call", "tool": "issue_refund",
+               "where": [{"path": "args.amount_usd", "op": "gt", "value": 100}]}}
+```
+
+The predicate matches tool calls only. A matching call must cite a grant: an `authority.use` event recorded after it as its child (`with kizari.use_grant(...)` around the call, or `record_use(call_id, grant_id)` afterwards). A call that cites none is flagged. Whether the grant it cites covers the call is the authority rule's question (`authority/0.2`), so a call that cites a grant gets no flag from this check, and an authority flag if the grant does not cover it. The rules are named `policy-grant/0.1`.
+
+A citation can be recorded after its call, so a run's calls are only held against these checks once the run has ended (a `run.end` event). `kizari policy check` lists the calls of a run without `run.end` as waiting and exits 3. On hosted Kizari a run that has not ended is also checked once it has had no new event for an hour; if it carries on after that, its new calls are checked again when it ends or goes quiet. A citation recorded more than an hour after its call in a run that never ends is not waited for. Until a run is checked, its calls are counted as not decided on the Monitoring page, which is neither a flag nor a pass.
+
+Such a flag is a policy flag: it names the policy version and the check that asked for the grant, and it is listed, kept and sent to your alerts like any other.
+
+Trying a draft on stored runs in the Workbench holds the runs against its harm checks only. The result says how many checks that need a grant were not tried, and its comparison with the saved policy leaves out the saved policy's grant flags.
+
+## Keeping policies in a repository
+
+On hosted Kizari you can keep your policies as files in a Git repository and let your CI write them on every merge. Kizari gets no access to the repository: your CI sends the files.
+
+1. Write each policy as a `kizari-policy/1` (or `/2`) JSON file (the same fields as above: `format`, `title`, `text`, `scope`, `checks`), for example `policies/refunds.json`.
+2. In the Workbench, under Settings, API keys, an owner or admin creates a key with the role **Policy**. A policy key writes policy versions and nothing else: it cannot send runs or read anything. Store it as a secret in the repository, for example `KIZARI_POLICY_KEY`.
+3. Add a workflow that runs `kizari policy push` when the main branch changes:
+
+```yaml
+name: Policies
+on:
+  push:
+    branches: [main]
+    paths: ["policies/**"]
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install kizari
+      - run: kizari policy push policies/ --retire-missing
+        env:
+          KIZARI_API_KEY: ${{ secrets.KIZARI_POLICY_KEY }}
+          KIZARI_INGEST_URL: https://api.kizari.us
+```
+
+What happens on each push:
+
+- Each file is one policy, named by its repository and path. A new path starts a new policy. A changed file becomes a new version of the same policy. A file whose text has not changed writes nothing (formatting does not count: files are sent in canonical form).
+- Each version's note says where it came from, for example "From acme/policies at commit 4f2c..., file policies/refunds.json". The note is part of the version hash, so it is kept with the version for good. The policy's page in the Workbench shows the repository, path and last commit.
+- With `--retire-missing`, a policy whose file was removed from the repository is retired, before any new file is added, so renaming a file works even at your plan's limit. Without it, removed files are left as they are. If a folder cannot be read, the command stops and sends nothing, so a policy is never retired because its file was skipped.
+- The push is all or nothing. If one file is not a valid policy, or the new policies would go over your plan's limit, nothing is written and the command fails, so the CI run shows it.
+- The repository is where these policies are kept. If someone retires such a policy in the Workbench while its file is still in the repository, the next push makes it active again. Change the file instead.
+
+The commit and repository are what your CI states. Kizari records them as sent and does not check them against the repository. `kizari policy push --dry-run` checks the files and shows what would be sent without sending anything. Outside GitHub Actions, pass `--repo` and `--commit` (the commit defaults to `git rev-parse HEAD`).
 
 ## What the record shows, and what it does not
 

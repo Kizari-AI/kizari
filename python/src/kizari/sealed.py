@@ -36,6 +36,7 @@ KINDS = (KIND_RECONCILE, KIND_AUTHORITY, KIND_POLICY)
 
 EXHIBIT_KIND_EXPORT = "export"
 EXHIBIT_KIND_POLICY = "policy-history"   # an exported policy history (kizari.policy), cited by a policy finding
+EXHIBIT_KIND_VENDOR_LOG = "vendor-log"  # a model vendor's compliance API answers (kizari.vendorlog); not cited by findings yet
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 EXHIBIT_PATH_RE = re.compile(r"^exhibits/([0-9a-f]{64})\Z")
