@@ -1,5 +1,9 @@
 # Changelog: @kizari/recorder (TypeScript)
 
+## 0.5.0 (2026-12-22)
+
+- No changes to the recorder. The version moves with the Python package, which adds policies for end customers, activity records of an end customer and `kizari groups push` in 0.5.0.
+
 ## 0.4.0 (2026-12-22)
 
 - No changes to the recorder. The version moves with the Python package, which adds end customer lists, monthly policy records, grant findings in bundles, policies for agent groups and an assisted policy and prompt comparison in 0.4.0. The package now names National Meridian LLC as its author.

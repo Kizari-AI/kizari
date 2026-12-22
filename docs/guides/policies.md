@@ -127,6 +127,29 @@ kizari policy check refunds.history.json runs/RUN_ID --group refunds.group.json
 
 A group history whose versions do not match their content hashes is not used. Group versions are not chained like policy versions, so the hashes show each version is the text it names, not that none was left out.
 
+## Policies for an end customer or a segment
+
+If your recorder labels runs with the [end customer](end-customers.md) they served, a policy can be limited to some of them:
+
+```json
+"scope": {"agents": [], "tools": [], "customers": ["acct_acme"], "segments": ["enterprise"]}
+```
+
+- `customers` holds the ids as your recorder writes them, the `h1:` keys when ids are hashed. An account stands for its people too: a run labelled with a person of `acct_acme` is covered.
+- `segments` covers a run when its end customer, or that end customer's account, was in one of these segments when the event was recorded. A later change of segment does not change earlier results.
+- A run is covered if either list matches. Agents, groups and environments still apply as well.
+- A run with no end customer recorded is outside such a policy, so its checks are not applied to that run. If a rule must hold whoever the run was for, write it as a policy without `customers` and `segments`; its agents, groups and environments still limit it.
+
+`kizari policy check` reads the end customer from the run itself. For `segments` it also needs the segment history of the end customer and of its account. Download it from the end customer's page in the Workbench and pass each file:
+
+```sh
+kizari policy check history.json runs/RUN_ID --customer u_991-segments.json --customer acct_acme-segments.json
+```
+
+Without a file it needs, the check is reported as not made, never as passed. The file is the store's own list of changes. It is not a hash chain, so it cannot show that no change was left out. A flag names the end customer or segment that put the run in scope.
+
+These two keys keep the policy format in use (`kizari-policy/1` or `/2`). Releases before the one that added them refuse such a version instead of reading it as one that is not limited by end customer.
+
 ## Calls that need a grant
 
 A policy can say that a tool call needs a grant of authority, for example "every refund over 100 USD is made under a grant":
@@ -218,7 +241,7 @@ What the code does with the model's answer:
 - Policy lines that no point quotes are listed under `unaddressed`, so you can see what the answer skipped.
 - The answer is kept word for word under `answer`, so that it can be read again later. An answer that is not in the form asked for is refused, not read in part.
 
-`kizari.policy_prompt.build_request` gives the text to send to a model and `build_review` makes the review from its answer. The package never calls a model itself. Hosted Kizari does not run this comparison yet.
+`kizari.policy_prompt.build_request` gives the text to send to a model and `build_review` makes the review from its answer. The package never calls a model itself. Hosted Kizari runs the comparison on your organisation's own model key and gives you the review to download; see [the Workbench](../hosted/workbench.md#policies-and-prompts).
 
 Check a review offline:
 

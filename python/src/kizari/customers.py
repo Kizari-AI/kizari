@@ -122,6 +122,20 @@ def label(value: Any, salt: str | bytes | None = None) -> dict:
     return out
 
 
+def read_customer(value: Any) -> dict | None:
+    """The end customer in a stored run.start: ``id``, ``account`` (None without one), ``kind`` and
+    ``hashed``. None when there is no label or it is not well formed: the recorders refuse such a
+    label before a run starts, so one is only found in a run from another sender."""
+    if not isinstance(value, Mapping):
+        return None
+    try:
+        c = as_customer({k: value.get(k) for k in ("id", "account", "kind")})
+    except CustomerError:
+        return None
+    return {"id": c.id, "account": c.account, "kind": c.kind or ("person" if c.account is not None else "organisation"),
+            "hashed": value.get("hashed") is True}
+
+
 @contextlib.contextmanager
 def customer(id: Any, *, account: str | None = None, kind: str | None = None) -> Iterator[Customer]:  # noqa: A002
     """Runs started inside this block, by ``Recorder.run`` or by a framework integration, are for

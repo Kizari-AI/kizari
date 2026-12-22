@@ -24,12 +24,14 @@ The `kizari` command ships with the Python package: `pip install kizari`. Every 
 | `kizari policy month RECORD` | Check a monthly policy record: its hash, its timestamp, and what the policy histories show | none |
 | `kizari policy prompt REVIEW` | Check an assisted review of a policy against an agent's prompt: its hash and the passages it quotes. Calls no model | none |
 | `kizari policy push PATHS...` | Send policy files from a repository to hosted Kizari with a policy key | hosted Kizari |
+| `kizari groups push PATHS...` | Send agent group files from a repository to hosted Kizari with a policy key | hosted Kizari |
 | `kizari aws cloudtrail FILES... --out F` | Turn CloudTrail log files into an outcome export (family `cloud.api_call`) for one AWS account | none |
 | `kizari aws bedrock FILES... --out F` | Keep Bedrock model invocation log files as a vendor log | none |
 | `kizari vendor-log FILE` | Read a vendor log (a model vendor's compliance API answers kept with a case): conversations, tool calls and gaps | none |
 | `kizari agents declare` | Build a signed inventory of an agent and its tools. Sent only with `--send` | hosted Kizari, only with `--send` |
 | `kizari agents verify INVENTORY` | Check an inventory file against the keys you trust | none |
 | `kizari customers key ID...` | Print the key an end customer id is recorded under with `KIZARI_CUSTOMER_SALT` | none |
+| `kizari customers verify RECORD` | Check the activity record of an end customer, and its runs against an evidence bundle | none |
 | `kizari customers sync FILE` | Send your list of end customers (names, references, segments) from a CSV file | hosted Kizari, with an ingest key |
 | `kizari login` | Sign in or sign up in the browser, and save a send only API key | hosted Kizari |
 | `kizari whoami` | Show which organisation and key are in use | hosted Kizari |
@@ -108,10 +110,11 @@ kizari grant revoke GRANT_ID [--note TEXT] [--by WHO] [--by-kind human|system] [
 kizari reconcile cases/*.json [--out findings/] [--check expected/]
 kizari harm predicate.json runs/<run_id> [--json]
 kizari policy verify history.json [--head HASH] [--at TIME] [--tsa-roots PEM] [--json]
-kizari policy check history.json runs/<run_id> [--head HASH] [--group GROUP.json ...] [--json]
+kizari policy check history.json runs/<run_id> [--head HASH] [--group GROUP.json ...] [--customer SEGMENTS.json ...] [--json]
 kizari policy month record.json [--history FILE ...] [--tsa-roots PEM] [--json]
 kizari policy prompt review.json [--history FILE] [--prompt FILE | --payload FILE] [--json]
 kizari policy push policies/ [--repo OWNER/NAME] [--commit SHA] [--ref REF] [--root DIR] [--retire-missing] [--dry-run] [--json]
+kizari groups push groups/ [--repo OWNER/NAME] [--commit SHA] [--ref REF] [--root DIR] [--retire-missing] [--dry-run] [--json]
 ```
 
 - `authority` exits 1 if any action is `not_authorized` or `unknown`. The run must verify first.
@@ -120,6 +123,7 @@ kizari policy push policies/ [--repo OWNER/NAME] [--commit SHA] [--ref REF] [--r
 - `harm` exits 1 if at least one run is harmful.
 - `policy verify` exits 1 if any version does not match its hash, the order is wrong, or an attached timestamp anchor does not fit. It prints the time by which each version is shown to have existed. See [Policies](../guides/policies.md).
 - `policy push` reads every `*.json` file under the paths given, checks each one as a `kizari-policy/1` or `/2` policy and sends them all in one request with the key in `KIZARI_API_KEY` (a policy key). A changed file becomes a new version of its policy; an unchanged one writes nothing. It exits 2 when a file is not a valid policy or the source is not named (nothing is sent) and 1 when the server refuses the push (nothing is written). See [Policies](../guides/policies.md#keeping-policies-in-a-repository).
+- `groups push` does the same for agent groups: every `*.json` file must be a `kizari-group/1` group, and its file name without `.json` is the group's short name (`groups/refunds.json` is the group `refunds`). Two files for one short name stop the push. So does finding no files, even with `--retire-missing`: retire the last group in the Workbench. A group changed in the Workbench gets the file's rules again on the next push. Exit codes as for `policy push`. See [Agent inventory](../guides/agents.md#groups-in-a-repository).
 - `policy month` exits 1 if the record does not match its hash, an attached timestamp anchor does not verify or does not fit, or a history given shows other versions in force or written than the record lists. It exits 2 when a file cannot be read. See [Policies](../guides/policies.md#the-monthly-record).
 - `policy prompt` exits 1 if the review does not match its hash, or if the history or prompt given is not the one reviewed or gives another result when the model's answer is read again. It exits 2 when a file cannot be read. It never checks the model's judgement. See [Policies](../guides/policies.md#comparing-a-policy-with-an-agents-prompt-assisted).
 - `policy check` exits 1 if a check of the version in force at an event matches that event, 3 if nothing matched but some check could not be made (payload missing or not matching its hash, agent not known, event time not readable), and 2 if the history does not check out. A match is a flag, not a finding.
@@ -176,6 +180,15 @@ kizari customers sync customers.csv [--hash] [--dry-run] [--json]
 - `--dry-run` shows what would be added and changed, and changes nothing.
 - An empty cell leaves a field as it is. A row never changes the kind or account that runs recorded; the output says when one was kept.
 - Exits 2 if the file cannot be read, 1 if the server refused a batch or a row (for example over the plan's limit), 0 otherwise.
+
+```sh
+kizari customers verify activity.json [--bundle evidence.zip ...] [--exporter-key KEY ...] [--key KEY ...] [--json]
+```
+
+- `--bundle` compares the record's runs with the evidence. A run the bundles do not hold is reported as not compared.
+- `--exporter-key` is the published key of the record keeper. With it the record must carry a valid signature by that key. Without it a signature is reported as not checked.
+- `--key` is a key you trust the runs to be signed with. Without it the keys inside the bundle are used, and the command says so.
+- Exit code 0 means everything that was compared matches, 1 that something does not, 2 that the file could not be read.
 
 See [End customers](../guides/end-customers.md).
 

@@ -79,7 +79,7 @@ echo "$KIZARI_API_KEY" | kizari login --key-stdin --url https://api.kizari.us
 | Key | Made by | Can do |
 | --- | --- | --- |
 | Send only | `kizari login` | Send runs, `whoami`. No reads at all |
-| Ingest key | Settings, API keys | Send runs, and read the summary and event envelopes (types, times, actors and hashes, never payloads) of a run whose id it knows. Send your list of end customers |
+| Ingest key | Settings, API keys | Send runs, and read the summary and event envelopes (types, times, actors and hashes, never payloads) of a run whose id it knows. Send your list of end customers, and erase what you sent about one of them |
 | Investigator key | Settings, API keys, role Investigator (owners only) | Read the summary and event envelopes of a run whose id it knows. It cannot send runs |
 | Policy key | Settings, API keys, role Policy | Write policy versions with `kizari policy push`, `whoami`. Nothing else |
 | Grant key | Settings, API keys, role Grant | Issue, amend and revoke grants of authority with `kizari grant issue`, `amend` and `revoke`, `whoami`. Nothing else |

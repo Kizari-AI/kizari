@@ -90,7 +90,7 @@ Each new flag keeps the groups its agent was in when the flagged event was recor
 
 Monitoring can list only the flags of one group (the Group box above the flags, or "See the flags of this group" on the group's page). It lists the flags whose agent was in the group, and the flags of a policy that applied through it. The counts at the top still cover every flag.
 
-On the Growth and Enterprise plans a Slack channel or webhook can be limited to groups when it is added, for example the Refunds flags to `#refunds-oncall`. Such a destination gets the new flags of those groups only, with the group names, and nothing when none of the new flags are theirs. Record health notices are not about a group, so they go only to destinations without groups. Email summaries are unchanged. See [Slack and webhook alerts](../hosted/workbench.md#slack-and-webhook-alerts).
+On the Growth and Enterprise plans a Slack channel or webhook can be limited to groups when it is added, for example the Refunds flags to `#refunds-oncall`. Such a destination gets the new flags of those groups only, with the group names, and the notices of those groups' silence rules, and nothing when nothing new is theirs. Other record health notices are about a run or a single agent, so they go only to destinations without a limit. A destination that is also limited to end customers gets no silence notices. Email summaries are unchanged. See [Slack and webhook alerts](../hosted/workbench.md#slack-and-webhook-alerts).
 
 The group document is open, so it can be checked without the Workbench:
 
@@ -101,6 +101,29 @@ The group document is open, so it can be checked without the Workbench:
 ```
 
 `kizari.groups` parses it (`parse_group`), hashes it (`group_hash`) and answers whether an agent is a member (`matches`).
+
+### A silence rule for a group
+
+An owner or admin can turn on a silence rule on the group's page, for example 24 hours for Refunds. When no record arrives from any agent of the group for that long, Kizari keeps a notice under Monitoring, Record health, and counts it in alerts. One agent still recording is enough for no notice. When runs of an end customer were erased within those hours, Kizari cannot tell when the last record arrived, so it keeps no notice until the hours have passed since the erasure. It is a statement about arrival: agents that are idle and recorders that are switched off look the same. The rule is a setting in Kizari, not part of the group document, so `kizari groups push` does not change it. See [Record health](../hosted/workbench.md#record-health).
+
+### Groups in a repository
+
+Groups can live in the same repository as your policies, one file per group, and be sent from CI with the same policy key:
+
+```
+groups/refunds.json    -> the group refunds
+groups/billing.json    -> the group billing
+```
+
+```yaml
+      - run: kizari groups push groups/ --retire-missing
+        env:
+          KIZARI_API_KEY: ${{ secrets.KIZARI_POLICY_KEY }}
+```
+
+The file name without `.json` is the group's short name. A file that differs from the group's current version becomes a new version, with the repository, commit and file in its note; one that is the same writes nothing. With `--retire-missing`, a group whose file was removed is retired, and a file that moved keeps its group. The group's page names the file it comes from. The repository is where these groups are kept: after a change or a retirement in the Workbench, the next push writes the file's rules again as a new version, even if the file did not change. To change such a group for good, change its file. `--dry-run` checks the files and sends nothing.
+
+A push that finds no group files stops before sending anything, so a wrong path can never retire every group. That also means that removing the last file does not retire its group: remove the push step from CI and retire that group on its page in the Workbench.
 
 ## Signing
 

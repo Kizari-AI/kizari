@@ -1045,6 +1045,106 @@ def _cmd_policy_push(args) -> int:
     return 0
 
 
+def _group_files(args) -> list[dict]:
+    """The group files to push, each named by its path from --root (POSIX). The file name without
+    .json is the group's short name."""
+    from .canonical import canonical_bytes
+    from .groups import GroupError, is_slug, parse_group
+
+    root = Path(args.root or ".").resolve()
+    found: list[Path] = []
+    for given in args.paths:
+        p = Path(given)
+        if p.is_dir():
+            found.extend(_json_files(p))
+        elif p.is_file():
+            found.append(p)
+        else:
+            raise ValueError(f"{given}: no such file or directory")
+    out, seen, slugs, problems = [], set(), {}, []
+    for f in found:
+        try:
+            rel = f.resolve().relative_to(root).as_posix()
+        except ValueError:
+            raise ValueError(f"{f}: outside {root}; run from the repository root or pass --root") from None
+        if rel in seen:
+            continue
+        seen.add(rel)
+        slug = rel.rsplit("/", 1)[-1].removesuffix(".json")
+        if not rel.endswith(".json") or not is_slug(slug) or slug == "new":
+            problems.append(f"{rel}: the file name without .json is the group's short name: 1 to 40 lower case"
+                            " letters, digits, _ or -, not 'new'")
+            continue
+        if slug in slugs:
+            problems.append(f"{rel}: {slugs[slug]} is the group {slug} too")
+            continue
+        slugs[slug] = rel
+        try:
+            content = canonical_bytes(json.loads(f.read_text(encoding="utf-8"))).decode("utf-8")
+            parse_group(content)
+        except (OSError, ValueError, GroupError) as e:
+            problems.append(f"{rel}: {e}")
+            continue
+        out.append({"path": rel, "content": content, "slug": slug})
+    if problems:
+        raise ValueError("these files are not kizari-group/1 groups:\n  " + "\n  ".join(problems))
+    return out
+
+
+def _cmd_groups_push(args) -> int:
+    from .account import AccountError, push_groups
+    from .canonical import sha256_hex
+
+    try:
+        files = _group_files(args)
+    except ValueError as e:
+        print(f"groups push: {e}", file=sys.stderr)
+        return 2
+    repo = args.repo or os.environ.get("GITHUB_REPOSITORY")
+    commit = args.commit or os.environ.get("GITHUB_SHA") or _git_head(args.root)
+    ref = args.ref if args.ref is not None else os.environ.get("GITHUB_REF", "")
+    if not repo or not commit:
+        print("groups push: name the repository and commit with --repo and --commit"
+              " (GitHub Actions sets GITHUB_REPOSITORY and GITHUB_SHA)", file=sys.stderr)
+        return 2
+    source = {"repo": repo, "commit": commit.lower(), "ref": ref}
+    if not files:
+        # Never an empty push: with --retire-missing it would retire every group from this repository.
+        print("groups push: no .json group files found, nothing sent"
+              + ("; to retire the last group from this repository, retire it on its page in the Workbench"
+                 if args.retire_missing else ""), file=sys.stderr)
+        return 2
+    if args.dry_run:
+        plan = {"source": source, "retire_missing": args.retire_missing,
+                "groups": [{"path": f["path"], "slug": f["slug"],
+                            "content_hash": sha256_hex(f["content"].encode("utf-8"))} for f in files]}
+        if args.json:
+            print(json.dumps(plan, indent=2))
+        else:
+            for f in plan["groups"]:
+                print(f"would send {f['path']} as group {f['slug']} ({f['content_hash']})")
+            print(f"{len(files)} file(s) from {repo} at {commit}; nothing sent (--dry-run)")
+        return 0
+    creds = _creds_or_fail()
+    if creds is None:
+        return 2
+    try:
+        res = push_groups(creds, source, [{"path": f["path"], "content": f["content"]} for f in files],
+                          retire_missing=args.retire_missing)
+    except AccountError as e:
+        print(f"groups push: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    for g in res.get("groups", []):
+        ver = f" version {g['version']}" if g.get("version") else ""
+        print(f"{g['status']:9} {g['path']}  {g['slug']}{ver}")
+    print(f"{res.get('created', 0)} created, {res.get('updated', 0)} updated, {res.get('unchanged', 0)} unchanged,"
+          f" {res.get('retired', 0)} retired ({repo} at {commit})")
+    return 0
+
+
 def _cmd_policy_month(args) -> int:
     from .policy_month import MonthError, check_record
 
@@ -1125,7 +1225,7 @@ def _cmd_policy_prompt(args) -> int:
 def _cmd_policy_check(args) -> int:
     from .canonical import sha256_hex
     from .harm import decode_payloads
-    from .policy import PolicyError, check_run, group_histories
+    from .policy import PolicyError, check_run, group_histories, segment_histories
 
     out, flagged, incomplete = [], False, False
     try:
@@ -1136,6 +1236,7 @@ def _cmd_policy_check(args) -> int:
         if unusable:
             print(f"policy check: group(s) {', '.join(map(str, unusable))} do not match their hashes and were"
                   " not used", file=sys.stderr)
+        segments = segment_histories([json.loads(Path(c).read_text()) for c in args.customer or []])
         for r in args.runs:
             d = Path(r)
             ev_file = d / "events.jsonl" if d.is_dir() else d
@@ -1156,7 +1257,7 @@ def _cmd_policy_check(args) -> int:
                     good[h] = raw
                 else:
                     altered.append(e["seq"])
-            res = check_run(doc, events, decode_payloads(good), head=args.head, groups=groups)
+            res = check_run(doc, events, decode_payloads(good), head=args.head, groups=groups, segments=segments)
             out.append({"run": r, **res, "altered_payloads": altered})
     except (OSError, ValueError) as e:
         print(f"policy check: {e}", file=sys.stderr)
@@ -1168,6 +1269,8 @@ def _cmd_policy_check(args) -> int:
             continue
         for f in res["flags"]:
             via = "".join(f", agent in group {g['group']} version {g['version']}" for g in f.get("groups", []))
+            via += "".join(f", end customer {c['customer']}" + (
+                f" in segment {c['segment']} since {c['since']}" if "segment" in c else "") for c in f.get("customers", []))
             print(f"{res['run']}: event {f['event_seq']} ({f['event_type']}, {f['time']}) matches check"
                   f" {f['check_id']} of version {f['version']} ({f['version_hash']}){via}")
         for f in res["grant_flags"]:
@@ -1186,12 +1289,16 @@ def _cmd_policy_check(args) -> int:
             print(f"{res['run']}: {n} check(s) not made, the payload is not here or does not match its hash")
         n = sum(1 for u in res["unreadable"] if u["reason"] == "agent")
         if n:
-            print(f"{res['run']}: {n} check(s) not made, the policy is for named agents and the run's first"
-                  " event, which names the agent, cannot be read")
+            print(f"{res['run']}: {n} check(s) not made, the policy is for named agents or end customers and the"
+                  " run's first event, which names them, cannot be read")
         missing = sorted({g for u in res["unreadable"] if u["reason"] == "group" for g in u.get("groups", [])})
         if missing:
             print(f"{res['run']}: check(s) not made, the policy is for agent groups and the history of"
                   f" {', '.join(missing)} was not given (--group) or does not match its hashes")
+        missing = sorted({c for u in res["unreadable"] if u["reason"] == "segment" for c in u.get("customers", [])})
+        if missing:
+            print(f"{res['run']}: check(s) not made, the policy is for segments of end customers and the segment"
+                  f" history of {', '.join(missing)} was not given (--customer)")
         if res["undated"]:
             print(f"{res['run']}: {len(res['undated'])} event(s) carry no usable time and were not checked")
     if args.json:
@@ -1528,6 +1635,42 @@ def _cmd_customers_sync(args) -> int:
     return 1 if out["refused"] else 0
 
 
+def _cmd_customers_verify(args) -> int:
+    """Check an end customer's activity record, and its runs against any evidence bundles given."""
+    from .customer_activity import ActivityError, check_activity
+
+    try:
+        doc = json.loads(Path(args.record).read_text(encoding="utf-8"))
+        res = check_activity(doc, bundles=args.bundle or [],
+                             exporter_keys=[PublicKey.from_text(k) for k in args.exporter_key] if args.exporter_key else None,
+                             trusted_keys=[PublicKey.from_text(k) for k in args.key] if args.key else None)
+    except (ActivityError, OSError, ValueError) as e:
+        print(f"customers verify: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res.to_json(), indent=2))
+        return 0 if res.ok else 1
+    for pr in res.problems:
+        print(f"{pr['run'] or 'record'}: {pr['problem']}: {pr['detail']}")
+    for w in res.warnings:
+        print(f"note: {w}")
+    if not res.ok:
+        return 1
+    print(f"OK: {res.runs} run{'' if res.runs == 1 else 's'} of {res.customer} from {doc['from']} to {doc['to']} (UTC),"
+          " the record matches its hash")
+    print(f"hash {res.record_hash}")
+    if res.signed:
+        print(f"signed by {res.signed_by}, a key you gave")
+    if res.rechecked:
+        print(f"compared with the evidence: {len(res.rechecked)} of {res.runs} runs")
+    if res.not_rechecked:
+        print(f"no evidence given for {len(res.not_rechecked)} of {res.runs} runs: {', '.join(res.not_rechecked[:10])}"
+              + (" and more" if len(res.not_rechecked) > 10 else ""))
+    print("the name, flags, cases and removed runs are as the record keeper stated them")
+    print("a run recorded without this end customer's label is not listed, and this file cannot show it")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["replay"]:
@@ -1705,6 +1848,9 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("--head", help="hash of the latest version as recorded elsewhere")
     pc.add_argument("--group", action="append", help="agent group history JSON, as exported from the Workbench;"
                                                      " needed when a policy's scope names groups (repeat for each)")
+    pc.add_argument("--customer", action="append", help="segment history JSON of an end customer, as exported from the"
+                                                        " Workbench; needed when a policy's scope names segments"
+                                                        " (repeat for the end customer and its account)")
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=_cmd_policy_check)
     pm = posub.add_parser("month", help="check a monthly policy record (hash, timestamp, and against policy"
@@ -1736,6 +1882,20 @@ def main(argv: list[str] | None = None) -> int:
     pp.add_argument("--dry-run", action="store_true", help="check the files and show what would be sent; send nothing")
     pp.add_argument("--json", action="store_true")
     pp.set_defaults(func=_cmd_policy_push)
+    gr = sub.add_parser("groups", help="send agent group files (kizari-group/1 JSON) from a repository")
+    grsub = gr.add_subparsers(dest="groups_cmd", required=True)
+    gp = grsub.add_parser("push", help="send group files to the hosted registry with a policy key; each changed"
+                                       " file becomes a new version of the group its file name names")
+    gp.add_argument("paths", nargs="+", help="group files, or directories searched for *.json")
+    gp.add_argument("--root", help="paths are named from here (default: the current directory, the repository root)")
+    gp.add_argument("--repo", help="repository, for example acme/policies (default GITHUB_REPOSITORY)")
+    gp.add_argument("--commit", help="commit id (default GITHUB_SHA, then git rev-parse HEAD)")
+    gp.add_argument("--ref", help="branch or tag (default GITHUB_REF)")
+    gp.add_argument("--retire-missing", action="store_true",
+                    help="retire groups this repository sent before whose file is no longer sent")
+    gp.add_argument("--dry-run", action="store_true", help="check the files and show what would be sent; send nothing")
+    gp.add_argument("--json", action="store_true")
+    gp.set_defaults(func=_cmd_groups_push)
     vl = sub.add_parser("vendor-log", help="read a vendor log (a model vendor's compliance API answers):"
                                            " conversations, tool calls and what the vendor left out")
     vl.add_argument("file", help="vendor log JSON, as kept with a case")
@@ -1781,12 +1941,22 @@ def main(argv: list[str] | None = None) -> int:
     av.add_argument("--key", action="append", help="trusted public key, ed25519:<base64url>")
     av.add_argument("--json", action="store_true")
     av.set_defaults(func=_cmd_agents_verify)
-    cu = sub.add_parser("customers", help="end customers: print the key an id is recorded under, or sync your list")
+    cu = sub.add_parser("customers", help="end customers: print the key an id is recorded under, sync your list,"
+                                              " or check an activity record")
     cusub = cu.add_subparsers(dest="customers_cmd", required=True)
     ck = cusub.add_parser("key", help=f"print the key each id is recorded under with the salt in {SALT_ENV}"
                                       " (to search the Workbench for a hashed end customer); offline")
     ck.add_argument("ids", nargs="+", help="the end customer ids, as your own system writes them")
     ck.set_defaults(func=_cmd_customers_key)
+    cv = cusub.add_parser("verify", help="check an end customer's activity record offline, and its runs against"
+                                         " the evidence bundle")
+    cv.add_argument("record", help="the activity record (activity.json)")
+    cv.add_argument("--bundle", action="append", help="evidence bundle with the record's runs (repeatable)")
+    cv.add_argument("--exporter-key", action="append", metavar="KEY",
+                    help="published key of the record keeper, ed25519:<base64url>; the record must be signed by it")
+    cv.add_argument("--key", action="append", help="trusted key the runs were signed with, ed25519:<base64url>")
+    cv.add_argument("--json", action="store_true")
+    cv.set_defaults(func=_cmd_customers_verify)
     cs = cusub.add_parser("sync", help="send your list of end customers (names, references, segments) from a CSV file"
                                        " to your Kizari organisation; needs kizari login")
     cs.add_argument("file", help="CSV with an id column and any of account, kind, name, external_ref, segment,"

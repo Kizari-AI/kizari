@@ -37,16 +37,18 @@ runs/
 | --- | --- |
 | Recording to files, verifying, bundling with `--no-anchor`, importing, authority, reconcile, harm, `grant verify`, `grant check`, `policy verify`, `check`, `month` and `prompt`, `aws`, `vendor-log`, `agents declare` without `--send`, `customers key` | Nothing |
 | `kizari anchor`, `kizari bundle` without `--no-anchor` | Public timestamp authorities: DigiCert and Sectigo by default |
-| `kizari login`, `whoami`, `push`, `HttpSink`, `agents declare --send`, `customers sync`, `policy push`, `grant issue`, `amend` and `revoke` | Hosted Kizari, or the deployment you configured |
+| `kizari login`, `whoami`, `push`, `HttpSink`, `agents declare --send`, `customers sync`, `policy push`, `groups push`, `grant issue`, `amend` and `revoke` | Hosted Kizari, or the deployment you configured |
 
 The packages collect no usage data.
 
 ## Versions and compatibility
 
+These pages describe the package versions below. [PyPI](https://pypi.org/project/kizari/) and [npm](https://www.npmjs.com/package/@kizari/recorder) show the newest version you can install.
+
 | Thing | Version |
 | --- | --- |
-| `kizari` (PyPI) | 0.4.0, Python 3.10 to 3.13 |
-| `@kizari/recorder` (npm) | 0.4.0, Node 20 or later |
+| `kizari` (PyPI) | 0.5.0, Python 3.10 to 3.13 |
+| `@kizari/recorder` (npm) | 0.5.0, Node 20 or later |
 | Event schema | 0.1 |
 | Evidence bundle | 0.1, and 0.2 when findings or exhibits are sealed |
 | Anchor | `kizari-anchor/0.1` |
@@ -57,6 +59,7 @@ The packages collect no usage data.
 | Grant of authority | `kizari-grant/1`; exported as `kizari-grant-history/1` |
 | Agent inventory | `kizari-agent-inventory/1` |
 | Agent group | `kizari-group/1` |
+| Activity record of an end customer | `kizari-customer-activity/1` |
 | Vendor log | `kizari-vendor-log/0.1` |
 
 What needs which release of `kizari`:
@@ -67,6 +70,7 @@ What needs which release of `kizari`:
 | 0.2.0 | Agent declaration, `kizari policy verify` and `check`, policy citations in bundles |
 | 0.3.0 | End customer labels, `environment`, `instance` and `groups` on runs, grants of authority, checks that need a grant (`kizari-policy/2`), `kizari policy push`, `kizari aws`, `kizari vendor-log` |
 | 0.4.0 | Policies for groups and environments, `kizari customers sync`, `kizari policy month`, `kizari policy prompt`, `kizari bundle --grants` |
+| 0.5.0 | Policies for end customers and segments, `kizari policy check --customer`, `kizari customers verify`, `kizari groups push` |
 
 In TypeScript, end customer labels and `environment`, `instance` and `groups` need `@kizari/recorder` 0.3.0 or later.
 

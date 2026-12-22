@@ -41,6 +41,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from .canonical import HASH_PREFIX, canonical_bytes
+from .customers import MAX_ID as _MAX_CUSTOMER
+from .customers import read_customer
 from .groups import _ENV as _ENV_LABEL
 from .groups import GroupError, is_slug, members_at, version_at
 from .harm import HarmPredicate, PredicateError
@@ -72,11 +74,16 @@ _HASH = re.compile(r"sha256:[0-9a-f]{64}")
 _CHECK_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 #: What a scope may name. ``agents`` and ``tools`` are always written; ``groups`` (agent group short
 #: names, :mod:`kizari.groups`) and ``environments`` (what the recorder said in ``environment``) only
-#: when given, so a version without them keeps the bytes earlier releases wrote. Releases before
-#: these keys refuse a version that has them (an unknown scope key), rather than read it wrongly.
-SCOPE_KEYS = ("agents", "tools", "groups", "environments")
-_SCOPE_OPTIONAL = ("groups", "environments")
-_SCOPE_TEXT = "scope may name agents, tools, groups and environments"
+#: when given, so a version without them keeps the bytes earlier releases wrote. So are ``customers``
+#: (end customer ids as the recorder wrote them, a business account standing for its people too) and
+#: ``segments`` (the segment an end customer or its account had when the event was recorded).
+#: Releases before these keys refuse a version that has them (an unknown scope key), rather than
+#: read it wrongly.
+SCOPE_KEYS = ("agents", "tools", "groups", "environments", "customers", "segments")
+_SCOPE_OPTIONAL = ("groups", "environments", "customers", "segments")
+_SCOPE_TEXT = "scope may name agents, tools, groups, environments, customers and segments"
+MAX_SEGMENT = 64
+SEGMENTS_FORMAT = "kizari-customer-segments/1"
 
 
 class PolicyError(ValueError):
@@ -98,6 +105,11 @@ class PolicyContent:
     checks: tuple[Check, ...] = field(default_factory=tuple)
 
 
+def _plain_text(value: Any, limit: int) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= limit \
+        and not any(ord(c) < 32 or ord(c) == 127 for c in value)
+
+
 def _names(value: Any, what: str) -> tuple[str, ...]:
     if not isinstance(value, list) or len(value) > 50 or not all(isinstance(x, str) and 0 < len(x) <= 200 for x in value):
         raise PolicyError(f"scope.{what} must be a list of at most 50 names")
@@ -107,6 +119,9 @@ def _names(value: Any, what: str) -> tuple[str, ...]:
         raise PolicyError("scope.groups names group short names: 1 to 40 lower case letters, digits, _ or -")
     if what == "environments" and not all(_ENV_LABEL.fullmatch(x) for x in value):
         raise PolicyError("scope.environments names environments: letters, digits, . _ : / or -, at most 64")
+    for name, limit in (("customers", _MAX_CUSTOMER), ("segments", MAX_SEGMENT)):
+        if what == name and not all(_plain_text(x, limit) for x in value):
+            raise PolicyError(f"scope.{name} holds text of 1 to {limit} characters with no control characters")
     if what in _SCOPE_OPTIONAL and not value:
         raise PolicyError(f"scope.{what} is left out when empty")
     return tuple(value)
@@ -544,10 +559,57 @@ def _who(content: PolicyContent, when: str, agent_id: str | None, agent_known: b
     return "out", [], []
 
 
+def segment_at(history: Any, when: str) -> tuple[str | None, str | None]:
+    """The segment an end customer had at ``when`` and since when, from its changes in order; (None,
+    None) before the first one. A change that cleared the segment gives None and its time."""
+    segment = since = None
+    for c in history:
+        at = utc_text(c["changed_at"])
+        if at <= when:
+            segment, since = c["segment"], at
+    return segment, since
+
+
+def _whom(content: PolicyContent, when: str, customer: Mapping[str, Any] | None,
+          segments: Mapping[str, Any] | None) -> tuple[str, list[dict], list[str]]:
+    """Whether a run's end customer is inside a version's scope of customers and segments at ``when``.
+
+    Answers ``("in", cited, [])``, ``("out", [], [])``, or ``("segment", [], missing)`` when the
+    answer depends on the segments of an end customer whose history was not given. A run is inside
+    when the scope names its end customer or that end customer's account (as the run recorded it),
+    or a segment either of them had at that time. A run with no end customer recorded is outside
+    any version that names customers or segments."""
+    keys, segs = content.scope.get("customers", ()), content.scope.get("segments", ())
+    if not (keys or segs):
+        return "in", [], []
+    if customer is None:
+        return "out", [], []
+    who = [k for k in (customer.get("id"), customer.get("account")) if k]
+    cited: list[dict] = [{"customer": k} for k in who if k in keys]
+    missing = []
+    for k in who if segs else ():
+        history = None if segments is None else segments.get(k)
+        try:
+            if history is None:
+                raise KeyError(k)
+            segment, since = segment_at(history, when)
+        except (PolicyError, KeyError, TypeError, ValueError):
+            missing.append(k)
+            continue
+        if segment in segs:
+            cited.append({"customer": k, "segment": segment, "since": since})
+    if cited:
+        return "in", cited, []
+    if missing:
+        return "segment", [], missing
+    return "out", [], []
+
+
 def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, agent_id: str | None = None,
                  agent_known: bool = True, from_seq: int = 0, until_seq: int | None = None,
                  kinds: Any = ("harm",), environment: str | None = None, labels: Any = (),
-                 groups: Mapping[str, Any] | None = None) -> dict:
+                 groups: Mapping[str, Any] | None = None, customer: Mapping[str, Any] | None = None,
+                 segments: Mapping[str, Any] | None = None) -> dict:
     """Apply the machine checks of one policy to the events of one run.
 
     ``versions`` are the policy's versions in order (``version``, ``hash``, ``state``,
@@ -578,6 +640,16 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
     that put the agent inside, empty when the scope names the agent itself. When the answer
     depends on a group whose versions were not given, the check is not made (``reason``
     "group", with the ``groups`` missing).
+
+    A scope may also name end ``customers`` and ``segments``, which narrow it further: the run must
+    be for one of those end customers, or for a person of one of those accounts, or for an end
+    customer (or a person of an account) that had one of those segments when the event was
+    recorded. ``customer`` is the label of the run's run.start (``id`` and ``account``), None when
+    it recorded none: such a run is outside. ``segments`` maps an end customer's id to its segment
+    changes in order (``changed_at`` and ``segment``, None when cleared; an empty list when it never
+    had one). A flag of such a version lists in ``customers`` what put the run inside. When the
+    answer depends on an end customer whose changes were not given, the check is not made
+    (``reason`` "segment", with the ``customers`` missing).
     """
     kinds = set(kinds)
     parsed = []
@@ -603,15 +675,24 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
         if not any(c.kind in kinds and e.get("type") == c.predicate.event for c in content.checks):
             continue
         who, cited, missing = _who(content, when, agent_id, agent_known, environment, labels, groups)
-        if who == "out":
+        whom, cited_customers, unknown = _whom(content, when, customer, segments)
+        # A run whose first event cannot be read has no known end customer either ("agent").
+        if who == "out" or (whom == "out" and agent_known):
             continue
         by_group = bool(content.scope.get("groups"))
+        by_customer = bool(content.scope.get("customers") or content.scope.get("segments"))
+        if by_customer and not agent_known:
+            who = "agent"
         for check in content.checks:
             if check.kind not in kinds or e.get("type") != check.predicate.event:
                 continue
             if who in ("agent", "group"):
                 unreadable.append({"event_seq": e["seq"], "check_id": check.id, "version": v["version"],
                                    "reason": who, **({"groups": missing} if who == "group" else {})})
+                continue
+            if whom == "segment":
+                unreadable.append({"event_seq": e["seq"], "check_id": check.id, "version": v["version"],
+                                   "reason": "segment", "customers": unknown})
                 continue
             h = e.get("payload_hash")
             if h not in payloads:
@@ -625,13 +706,15 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
                 flags.append({"event_seq": e["seq"], "event_id": e.get("event_id"), "event_type": e.get("type"),
                               "time": e.get("ts"), "time_source": "recorder", "version": v["version"],
                               "version_hash": v["hash"], "check_id": check.id, "check_kind": check.kind,
-                              **({"groups": cited} if by_group else {})})
+                              **({"groups": cited} if by_group else {}),
+                              **({"customers": cited_customers} if by_customer else {})})
     return {"rule_version": CHECK_RULE_VERSION, "flags": flags, "unreadable": unreadable, "undated": undated}
 
 
 def apply_grant_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, agent_id: str | None = None,
                        agent_known: bool = True, closed: bool | None = None, environment: str | None = None,
-                       labels: Any = (), groups: Mapping[str, Any] | None = None) -> dict:
+                       labels: Any = (), groups: Mapping[str, Any] | None = None,
+                       customer: Mapping[str, Any] | None = None, segments: Mapping[str, Any] | None = None) -> dict:
     """Apply the ``requires_grant`` checks of one policy to one run (rule ``policy-grant/0.1``).
 
     A tool call that matches such a check (held against the version in force when it was recorded,
@@ -656,7 +739,7 @@ def apply_grant_checks(versions: Any, events: Any, payloads: Mapping[str, Any], 
         if e.get("type") == "authority.use" and e.get("parent_id"):
             uses.setdefault(e["parent_id"], []).append(e["seq"])
     res = apply_checks(versions, events, payloads, agent_id=agent_id, agent_known=agent_known, kinds=(GRANT_KIND,),
-                       environment=environment, labels=labels, groups=groups)
+                       environment=environment, labels=labels, groups=groups, customer=customer, segments=segments)
     flags, waiting, cited = [], [], []
     for f in res["flags"]:
         if any(s > f["event_seq"] for s in uses.get(f["event_id"], [])):
@@ -694,8 +777,32 @@ def group_histories(docs: Any) -> dict[str, list[dict]]:
     return out
 
 
+def segment_histories(docs: Any) -> dict[str, list[dict]]:
+    """Segment changes by end customer id, from documents as the Workbench exports them for one end
+    customer (``format`` kizari-customer-segments/1, ``customer`` and ``segments``, each with
+    ``changed_at`` and ``segment``). They are the store's own list of changes, not a chain: nothing
+    in them shows that a change was not left out."""
+    out: dict[str, list[dict]] = {}
+    for d in docs:
+        if not isinstance(d, Mapping) or d.get("format") != SEGMENTS_FORMAT \
+                or not _plain_text(d.get("customer"), _MAX_CUSTOMER) or not isinstance(d.get("segments"), list):
+            raise PolicyError(f"not an end customer's segment history ({SEGMENTS_FORMAT})")
+        if d["customer"] in out:
+            raise PolicyError(f"the segment history of {d['customer']!r} was given twice")
+        rows = []
+        for c in d["segments"]:
+            if not isinstance(c, Mapping) or set(c) != {"changed_at", "segment"} \
+                    or not (c["segment"] is None or _plain_text(c["segment"], MAX_SEGMENT)):
+                raise PolicyError(f"the segment history of {d['customer']!r} has a change that cannot be read")
+            rows.append({"changed_at": utc_text(c["changed_at"]), "segment": c["segment"]})
+        if any(a["changed_at"] > b["changed_at"] for a, b in zip(rows, rows[1:])):
+            raise PolicyError(f"the segment history of {d['customer']!r} is not in order of time")
+        out[d["customer"]] = rows
+    return out
+
+
 def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str | None = None,
-              groups: Mapping[str, Any] | None = None) -> dict:
+              groups: Mapping[str, Any] | None = None, segments: Mapping[str, Any] | None = None) -> dict:
     """:func:`apply_checks` for an exported history. The history must check out first (anchors are
     not looked at here: use :func:`check_history` with timestamp roots for those). The agent is the
     one the run's first event names; when that event's payload is not in ``payloads`` the agent
@@ -708,7 +815,8 @@ def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str |
     ``grant_flags`` and ``grant_waiting``, with the run taken as closed once it has a ``run.end`` event.
 
     ``groups`` (from :func:`group_histories`) is needed for a policy whose scope names groups; the
-    run's environment and labels are read from its run.start as the store reads them."""
+    run's environment, labels and end customer are read from its run.start as the store reads them.
+    ``segments`` (from :func:`segment_histories`) is needed for one whose scope names segments."""
     from .identity import read_groups, read_label
     doc = _load(doc)
     chain = {k: v for k, v in doc.items() if k != "anchors"}
@@ -716,7 +824,7 @@ def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str |
     if not res.ok:
         raise PolicyError(f"the history does not check out: {res.problems[0]['problem']}")
     events = list(events)
-    agent, known, env, labels = None, False, None, []
+    agent, known, env, labels, customer = None, False, None, [], None
     for e in events:
         if e.get("type") == "run.start":
             if e.get("payload_hash") in payloads:
@@ -724,14 +832,16 @@ def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str |
                 agent, known = (start.get("agent_id") if isinstance(start, Mapping) else None), True
                 if isinstance(start, Mapping):
                     env, labels = read_label(start.get("environment")), read_groups(start.get("groups")) or []
+                    customer = read_customer(start.get("customer"))
             break
-    said = {"environment": env, "labels": labels, "groups": groups}
+    said = {"environment": env, "labels": labels, "groups": groups, "customer": customer, "segments": segments}
     out = apply_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known, **said)
     grants = apply_grant_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known, **said)
     return {"rule_version": out["rule_version"],
             "policy": {"tenant_id": doc.get("tenant_id"), "policy_id": doc.get("policy_id"),
                        "versions": res.versions, "head": res.head},
             "run_id": events[0].get("run_id") if events else None, "agent_id": agent, "agent_known": known,
+            "customer": customer,
             "flags": out["flags"], "unreadable": out["unreadable"] + grants["unreadable"], "undated": out["undated"],
             "grant_rule_version": grants["rule_version"], "closed": grants["closed"],
             "grant_flags": grants["flags"], "grant_waiting": grants["waiting"]}

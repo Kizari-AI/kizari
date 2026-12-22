@@ -87,12 +87,65 @@ What a sync changes and what it does not:
 - If any row is malformed, nothing in that request is changed.
 - Each change is kept in a history on the end customer's page: when, from where, by whom and which fields changed. The history keeps the segment, but not names or other values.
 
+## Erasing an end customer
+
+An owner or admin can erase an end customer from its page in the Workbench. You see first what would be deleted.
+
+- The name, reference, segment, attributes and account link you sent are deleted, and the entry is marked erased. A later sync or upload cannot fill it again, and it no longer counts toward your plan's limit.
+- You can choose to delete their runs as well. A run is kept while a case holds it, a replay used it, it is under legal hold, a policy check flagged it and the flag's hold was not released, or it is still being recorded. The answer names the kept runs and the reason. Release them and erase again to delete them.
+- An account's people are end customers of their own. Erasing the account does not erase them or their runs.
+
+With an ingest key that can read, `DELETE /v1/customers/{key}` does the first part. Encode the key for a URL, and add `?dry_run=true` to see the result first. A misspelled or malformed option is refused and nothing is erased. An ingest key cannot delete runs: it is on the machines that run your agent, and whoever holds it must not be able to delete the record of what the agent did.
+
+What erasing does not remove:
+
+- The key itself. It stays on the erased entry, in the history of changes, on flags already raised, and in any policy or alert destination that names it. You can edit the policy or alert destination, but earlier policy versions are kept.
+- The label inside a run that is kept. It is part of the sealed record.
+- Requests to approve a grant that you sent to this customer: the name you wrote on it, the key if you gave one, their email domain, the address of the person who answered and their note. The grant itself stays as well. They are the record of who gave the agent its authority and cannot be changed or deleted.
+- The encrypted payload files of deleted runs. They are in storage that nobody can delete from before the retention date set when they arrived. Kizari can no longer open them through a deleted run.
+
+So the key matters. If you hash ids with your own salt, what stays is the hashed key, which cannot be read back without your salt. If you send raw ids, the raw id stays. Hash any id that identifies a person.
+
+A policy limited to a segment stops covering the later runs of an end customer you erase, because the entry no longer has a segment. An activity record made later still counts the deleted runs as no longer stored.
+
 ## In the Workbench
 
 - **End customers** lists every business and person your runs were labelled with, most recent run first. Search by name, by id or by the hashed key `kizari customers key` prints. Filter by kind or segment. Each row shows the runs that arrived for them, the flags on their stored runs and their open cases.
 - An account's people are listed under it. An account's numbers include the runs of its people.
 - Each end customer has a page with their recent runs, flags and the cases that hold their runs.
-- **Runs** can be filtered by end customer, by the people of an account, or to runs with no end customer recorded. **Monitoring** can show only the flags of one end customer.
+- **Runs** can be filtered by end customer, by the people of an account, or to runs with no end customer recorded. **Monitoring** can show only the flags of one end customer, and each flag names the end customer of its run, also after the run has passed your retention period.
+- A [policy](policies.md#policies-for-an-end-customer-or-a-segment) can be limited to end customers or segments. An end customer's page lists the policies in force that are limited to them.
+- On the Growth and Enterprise plans a [Slack channel or webhook](../hosted/workbench.md#slack-and-webhook-alerts) can be limited to end customers or segments, for example the flags of your enterprise accounts to the team that looks after them.
 - The run page names the end customer and account the run was labelled with.
-- Owners and admins can upload a CSV list and edit an end customer's name, reference and segment.
+- Owners and admins can upload a CSV list, edit an end customer's name, reference and segment, and [erase an end customer](#erasing-an-end-customer).
 - A run recorded without a label is not counted for anyone. A label is what your recorder said about a run, not proof that every run for that end customer was labelled.
+
+## Handing an end customer their record
+
+On an end customer's page, **Activity for a period** gives you three files for the days you choose (by the UTC day each run started, at most 366 days). For a business they cover its people too.
+
+| File | What is in it | Who can take it |
+| --- | --- | --- |
+| Record (JSON) | Each run with its agent, times, outcome, number of events by type and head hash. No payload. | any member |
+| Report (PDF) | The same record as a document: totals, agents and runs. | any member |
+| Evidence bundle (ZIP) | The record, the report, and the recorded events and payloads of the runs. | owners, admins and investigators |
+
+A record holds up to 5,000 runs, a bundle up to 200 runs and 100 MB of payloads. Past that Kizari refuses and asks for fewer days. It never shortens the list.
+
+Review an evidence bundle before you send it outside your company. The label chooses which runs are in it, but nothing inside those runs is redacted. Their payloads can hold internal prompts or data about other customers. The record and the report hold no payloads, so they are the safer files to share.
+
+The recipient checks the files with the open package and no account:
+
+```sh
+kizari customers verify activity.json --bundle evidence.zip \
+  --exporter-key ed25519:RECORD_KEEPERS_KEY --key ed25519:YOUR_AGENTS_KEY
+```
+
+| Checked by the command | Stated by Kizari's store |
+| --- | --- |
+| The record matches its hash and, with `--exporter-key`, its signature | The name you gave the end customer |
+| Each run in the bundle verifies, ends at the listed head hash, and carries this end customer's label | How many policy flags each run has |
+| Agent, times, outcome and event counts match the recorded events | How many cases hold one of the runs |
+| No run of this end customer in the bundle is missing from the record | How many labelled runs of the period were deleted, counted since the time the record gives |
+
+The files cannot show that the list is complete. A run recorded without the label, or never recorded, is in none of them.

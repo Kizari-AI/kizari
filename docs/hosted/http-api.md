@@ -15,7 +15,9 @@ Authentication: `Authorization: Bearer <API key>` on every request. See [Sending
 | `POST /v1/events` | any ingest key | Send a batch of events and payloads |
 | `POST /v1/agents` | any ingest key | Declare an agent: its id, version, framework and tool names |
 | `POST /v1/policies/sync` | policy key | Write policy versions from a repository's files |
+| `POST /v1/groups/sync` | policy key | Write agent group versions from a repository's files |
 | `POST /v1/customers` | ingest key, not send only | Add or change end customers from your own list |
+| `DELETE /v1/customers/{key}` | ingest key, not send only | Erase what you sent about one end customer. Deletes no run |
 | `POST /v1/authority/grants` | grant key | Issue a grant of authority |
 | `POST /v1/authority/grants/amend` | grant key | Write a new version of a grant with changed terms |
 | `POST /v1/authority/grants/revoke` | grant key | Revoke a grant |
@@ -41,6 +43,10 @@ Used by `kizari policy push`. The body names the source and carries every policy
 ```
 
 At most 100 files; a path is at most 300 characters, and the repository name and each path together at most 405, so every version's note can name its source in full. With `retire_missing`, removed files are retired first, so renaming a file at your plan's limit works in one push. The answer lists each file with its policy id and `created`, `updated`, `unchanged` or `retired`, and the counts. The push is all or nothing: a file that is not a valid policy (422 `bad_content`, the message starts with its path) or a plan over its cap (409 `plan_limit`) writes nothing. Only a policy key may call it; any other key gets 403.
+
+### POST /v1/groups/sync
+
+Used by `kizari groups push`. Same shape as the policy push, with `groups` in place of `policies`; each file is a `kizari-group/1` group and its file name without `.json` is the group's short name. A group is sent from one file only: a short name another file already sends is refused (409 `group_from_elsewhere`), and so are two files for one short name (422 `bad_slug`). A group made in the Workbench gets the file's version when a file of the same short name is first sent. A file is compared with the group's current version, so a group changed or retired in the Workbench gets the file's rules again on the next push, also when the file did not change. The answer lists each file with its `slug` and status, and the counts. All or nothing, policy key only.
 
 ### POST /v1/events
 
@@ -100,6 +106,12 @@ A row has `id` and any of `account`, `kind` (`organisation` or `person`), `hashe
 
 `refused` names rows that were not listed, for example with the reason `plan_limit`. `kept` names rows whose `kind` or `account` differs from what was recorded; the recorded value stays. `not_linked` names people listed without the account they named, with the reason. Each of these lists holds at most 100 entries, and the `_total` beside it is the full count. `cap` is your plan's limit, or `null` when it has none. If any row is malformed, nothing in the request is written (422 `bad_customers`). See [End customers](../guides/end-customers.md#adding-your-own-list).
 
+### DELETE /v1/customers/{key}
+
+Clears the name, reference, segment, attributes and account link of one end customer and marks the entry erased. The key stays, and a later sync cannot fill the entry again. Encode the key for a URL. Add `?dry_run=true` to see the answer without erasing.
+
+`fields` in the answer names what was cleared. `runs` counts their stored runs, how many an owner or admin could delete in the Workbench now, and which are kept and why. An ingest key cannot delete runs (403 `runs_need_admin`). See [Erasing an end customer](../guides/end-customers.md#erasing-an-end-customer) for what stays.
+
 ### POST /v1/authority/grants
 
 Used by `kizari grant issue`. `agent`, `tools` and either `expires_at` or `no_expiry` are required:
@@ -158,6 +170,9 @@ Errors are JSON:
 | 429 | `plan_limit` | `POST /v1/events`: the Free plan's runs for this month are used up, so no new run was accepted. Runs already started can still send their events. The count resets on the first of the month, UTC |
 | 429 | `declaration_limit` | `POST /v1/agents`: 500 changed inventories in 24 hours. Declare again later |
 | 422 | `bad_customers` | `POST /v1/customers`: a row is malformed, or there are none or more than 1,000. Nothing was written |
+| 403 | `runs_need_admin` | `DELETE /v1/customers/{key}`: an ingest key asked to delete runs. Nothing was erased |
+| 404 | `not_found` | `DELETE /v1/customers/{key}`: no end customer with this key in your organisation |
+| 422 | `bad_option` | `DELETE /v1/customers/{key}`: an option is misspelled, repeated or not `true` or `false`. Nothing was erased |
 | 400 | `bad_json` | Grants: the body is not a JSON object, or it repeats a field |
 | 404 | `not_found` | Grants: your organisation has no grant with this id |
 | 409 | `exists` | Grants: a grant with this id was already issued. Amend it instead |

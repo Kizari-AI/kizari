@@ -53,7 +53,7 @@ Paid plans raise the monthly runs and the retention period and add anchoring opt
 | Role | Can do |
 | --- | --- |
 | Owner | Everything, including approving replay costs and managing members |
-| Admin | Manage keys and members, approve CLI logins, write policies, grants, agent groups and the list of end customers, connect integrations, and everything an investigator can |
+| Admin | Manage keys and members, approve CLI logins, write policies, grants, agent groups and the list of end customers, erase an end customer, connect integrations, and everything an investigator can |
 | Investigator | Open payloads, work on cases, run comparisons and evaluate harm predicates |
 | Viewer | See runs, their integrity, flags, policies and grants without opening payloads |
 

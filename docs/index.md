@@ -31,7 +31,7 @@ There are two parts, and you can use the first without the second.
 | `kizari` (Python 3.10 or later): recorder, verifier, command line | `pip install kizari` | [python/](https://github.com/Kizari-AI/kizari/tree/main/python) |
 | `@kizari/recorder` (Node 20 or later): recorder for TypeScript, byte compatible with the Python recorder | `npm install @kizari/recorder` | [js/](https://github.com/Kizari-AI/kizari/tree/main/js) |
 
-Both are at version 0.4.0 and alpha. The formats are versioned, for example event schema 0.1, bundle formats 0.1 and 0.2 and findings `kizari.finding/0.1`; [Configuration](reference/configuration.md#versions-and-compatibility) lists them all. A newer verifier keeps verifying older formats. Each package has a changelog ([Python](https://github.com/Kizari-AI/kizari/blob/main/python/CHANGELOG.md), [TypeScript](https://github.com/Kizari-AI/kizari/blob/main/js/CHANGELOG.md)).
+Both are alpha. The formats are versioned, for example event schema 0.1, bundle formats 0.1 and 0.2 and findings `kizari.finding/0.1`; [Configuration](reference/configuration.md#versions-and-compatibility) lists the package version these pages describe and every format. A newer verifier keeps verifying older formats. Each package has a changelog ([Python](https://github.com/Kizari-AI/kizari/blob/main/python/CHANGELOG.md), [TypeScript](https://github.com/Kizari-AI/kizari/blob/main/js/CHANGELOG.md)).
 
 The command line tool `kizari` ships with the Python package. TypeScript users install it too, to verify and bundle the runs their agents record.
 

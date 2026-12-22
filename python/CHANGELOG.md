@@ -1,5 +1,11 @@
 # Changelog: kizari (Python)
 
+## 0.5.0 (2026-12-22)
+
+- `kizari groups push PATHS...` sends agent group files (`kizari-group/1` JSON) from a repository to hosted Kizari with a policy key, as `kizari policy push` does for policies. Each file's name without `.json` is the group's short name; two files for one group, or a file that is not a valid group, stop the push before anything is sent. `--dry-run` and `--retire-missing` work as for policies.
+- Activity record of an end customer (`kizari-customer-activity/1`, `kizari.customer_activity`): the runs labelled with an end customer in a window of days, with their head hashes and event counts, hashed and signed by the record keeper. `kizari customers verify RECORD --bundle EVIDENCE.zip` checks it offline and compares each run with its evidence. It cannot show that a run recorded without the label is missing, and says so.
+- Policies for end customers: a policy's scope may name `customers` (end customer ids as the recorder writes them, an account standing for its people) and `segments`. They are written only when given, so every other version keeps its bytes; earlier releases refuse a version that has them. `apply_checks` and `apply_grant_checks` take `customer=` and `segments=`, a flag of such a policy lists in `customers` what put the run in scope, and `kizari policy check --customer FILE` reads the segment history (`kizari-customer-segments/1`) that hosted Kizari exports. A missing history makes the check not made. `kizari.customers.read_customer` reads the label of a stored run.
+
 ## 0.4.0 (2026-12-22)
 
 - Assisted policy and prompt comparison: `kizari.policy_prompt` defines `kizari-policy-prompt/1`, a language model's reading of whether an agent's recorded system prompt states what a policy version requires. `build_request` gives the text to send, `build_review` looks up every quoted passage in both texts (a point that does not check out is `unconfirmed`) and lists policy lines the answer skipped, and `check_review` and `kizari policy prompt REVIEW` check a review offline. The package calls no model. A review is marked `assisted` and is not a finding or a flag. It keeps the model's answer word for word, which can repeat any part of the prompt, so it needs the same care as the prompt.

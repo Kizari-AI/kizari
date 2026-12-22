@@ -162,6 +162,16 @@ def push_policies(creds: Credentials, source: dict, policies: list[dict], *, ret
     return _request("POST", creds.url + "/v1/policies/sync", creds.api_key, body, timeout=60.0)
 
 
+def push_groups(creds: Credentials, source: dict, groups: list[dict], *, retire_missing: bool = False) -> dict:
+    """Send an organisation's agent group files to POST /v1/groups/sync with a policy key.
+
+    ``groups`` is a list of ``{"path", "content"}``; each file name without ``.json`` is the
+    group's short name. All or nothing on the server: a refused file writes no version.
+    """
+    body = {"source": source, "groups": groups, "retire_missing": retire_missing}
+    return _request("POST", creds.url + "/v1/groups/sync", creds.api_key, body, timeout=60.0)
+
+
 def write_grant(creds: Credentials, action: str, body: dict) -> dict:
     """Issue, amend or revoke a grant of authority with a grant key (POST /v1/authority/grants,
     /amend, /revoke). Ingest builds the version with kizari.grant and keeps it in the registry."""

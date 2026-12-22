@@ -129,6 +129,24 @@ kizari grant revoke g_refunds_q1 --note "Agent retired" --by ops-bot --by-kind s
 
 Who approved is your system's statement: the version's issuer has identity `stated`, with the principal you sent (or `api_key:<label> (<prefix>)` when you send none). Kizari records which key delivered each version, by its label and its prefix as the API keys page lists it, and the Workbench shows both. The same checks, plan limit and timestamps apply as for grants issued in the Workbench, and a grant can be changed from either place.
 
+#### Grants a customer approves
+
+When your agent acts on a customer's authority, the customer can give that authority itself. On the Growth and Enterprise plans an owner or admin opens Authority, "Ask a customer to approve a grant", writes the terms and names the customer and its email domain. Kizari makes a link, shown once, that you send to the customer yourself. It works for 7 to 90 days.
+
+The person who opens the link signs in to Kizari with an email link. Only an address at exactly that domain sees the terms (a subdomain is another domain); anyone else is told only that the request is for another company address. They approve or decline once. Approving writes version 1 of the grant:
+
+- `issuer.org` is the email domain, `issuer.principal` the address the approver proved, and `issuer.identity` is `workbench`, because they signed in at Kizari. `grantee.org` is your organisation's name.
+- `evidence` names the request (`kizari-grant-request`) with the hash of the exact document the approver was shown.
+- The grant starts when it is approved unless the terms name a later start. As with every grant, it does not cover calls made before it was written.
+
+You cannot change terms a customer approved: ask for a new grant and revoke the old one. You can revoke the grant, and so can anyone at the customer's domain who has the link, also after the time to answer has passed. The history shows who did.
+
+What this record shows, and what it does not:
+
+- It shows that someone who received mail at an address of that domain approved these terms at that time. It does not show that this person may approve for their company, or that the domain belongs to the customer you named: you wrote both the name and the domain. A reader who needs that should ask the customer.
+- A member of your organisation cannot answer its own request, and your own email domain and public mail providers (such as gmail.com) are refused as a customer's domain.
+- The approver's email address stays in the grant's history and in every export of it. The page says so before they approve.
+
 Download a grant's history and check it offline, anchors included. Ingest answers with the history and a listing for the Workbench page; the file to keep and check is the `history` field alone:
 
 ```
