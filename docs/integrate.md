@@ -19,7 +19,7 @@ The examples are Python. The TypeScript equivalents are on the [TypeScript recor
 pip install kizari            # add the extra for your framework, for example 'kizari[langgraph]'
 ```
 
-Extras: `mcp`, `openai-agents`, `claude-agent-sdk`, `langgraph`, `otel`. Add `kizari` to your dependency file with a version floor of `0.2.0` (0.2.0 adds agent declaration, used in step 3).
+Extras: `mcp`, `openai-agents`, `claude-agent-sdk`, `langgraph`, `otel`. Add `kizari` to your dependency file with a version floor of `0.4.0`. [Configuration](reference/configuration.md#versions-and-compatibility) lists what each release adds.
 
 ## Step 2. Create a signing key
 
@@ -52,6 +52,8 @@ recorder = kizari.init(
 )
 ```
 
+Keep the agent id the same for every run of the same agent. If you run it in several places, add `environment="production"`, `instance=os.environ.get("POD_NAME")` or `groups=["refunds"]` to `init` instead of putting them in the id, because policies and the Agents page go by the id. See [One agent, many runs](guides/agents.md#one-agent-many-runs-keep-the-id-stable).
+
 Do not call `kizari.init` inside a request handler. A second call shuts the first recorder down and replaces it.
 
 Optionally, declare the agent right after `init`, with the names of the tools it is configured with:
@@ -77,6 +79,7 @@ def handle_ticket(ticket):
 - Everything recorded inside the `with` block belongs to this run. Outside a run, the wrappers pass calls straight through and record nothing.
 - `snapshot_config` records the configuration the agent ran with: prompt, model, tools, permissions, feature flags. Reviewers need it to explain a decision.
 - If the block raises, the run ends with outcome `error` and the exception is re-raised. Kizari never swallows your errors.
+- If the agent serves your customers, label the run with the one it served: `kizari.run(..., customer="acct_acme")`. Use an id that does not identify a person, never an email address. See [End customers](guides/end-customers.md).
 - Store `run.run_id` next to your own records (the ticket, the order, the job row), so you can find the run when someone disputes the action.
 
 ## Step 5. Record model calls
@@ -140,6 +143,15 @@ kizari.record_approval(
 
 - `approver` is `human:<id>` only when a person actually answered. An automated rule is `policy:<name>`.
 - Pass the approval's `request_id` to the tool that uses it and keep it in the tool's arguments. [Authority checks](guides/authority.md) link an action to the grant it cites. They never guess a link from similar amounts or times.
+
+If the agent acts under a standing grant (a manager allows refunds up to a limit for a quarter), cite the grant around the call:
+
+```python
+with kizari.use_grant("g_refunds_q1", object="A1042", amount="180.00", currency="USD"):
+    issue_refund("A1042", 180)
+```
+
+This records which grant the call relied on. It does not check or block the call. See [Standing grants](guides/authority.md#standing-grants).
 
 Retrieval and memory, if your agent has them:
 
@@ -221,6 +233,8 @@ Hosted Kizari rejects signed events from a key that is not registered to the org
 - [ ] `kizari.init` runs once per process, before agent code.
 - [ ] Every unit of work is inside `kizari.run(...)`, and the run id is stored with your own record of the work.
 - [ ] `snapshot_config` records prompt, model, tools and permissions.
+- [ ] The agent id is the same in every process. Session, pod and environment go in `instance` and `environment`.
+- [ ] Runs that serve a customer carry a `customer` label that does not identify a person.
 - [ ] Optional: the recorder declares the agent and its tool names once at start.
 - [ ] Every model call is recorded once (wrapped client or framework integration, not both).
 - [ ] Every tool that acts on another system is decorated with `@kizari.record_tool`.
@@ -244,6 +258,7 @@ These events are the agent's own account: what it attempted, what its tools retu
 | Recording model calls through two sources | Every call appears twice | Keep one, or pass `models=False` to the integration |
 | Labelling an automated rule as `human:` | The record claims a person approved something | Use `policy:<name>` |
 | One run for a whole long-lived process | Runs that cannot be reviewed or disputed one at a time | One run per ticket, request or job |
+| A session, pod or customer id inside `agent_id` | One agent shows as many, and policies that name it miss runs | Keep the id stable; use `instance`, `environment` and `customer` |
 | Committing `agent.key` | Anyone can sign as the agent | Rotate the key, register the new public key, revoke the old one |
 | Forgetting `flush()` in serverless handlers | Runs without `run.end`, or missing entirely | Flush before returning |
 | Sending to hosted Kizari before registering the public key | Events rejected with `unknown_key` | Register the key under Settings, Signing keys, or use `kizari login --signing-key agent.pub` |

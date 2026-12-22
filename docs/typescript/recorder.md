@@ -32,6 +32,10 @@ Create one recorder per process and share it.
 | `sink` | | `FileSink`, `HttpSink`, `MemorySink`, or any object with `write(events, blobs)` |
 | `redactor` | none | See [Redaction](../guides/redaction.md) |
 | `failClosedTools` | empty | Names of tools that must not run while capture is down |
+| `environment` | none | Where the agent runs, such as `production` or `staging` |
+| `instance` | none | The pod, session or deployment. Use this instead of putting it in `agentId` |
+| `groups` | none | Labels of the [agent groups](../guides/agents.md#groups) the agent belongs to |
+| `customerSalt` | `KIZARI_CUSTOMER_SALT` | Hash end customer ids with this salt before they are recorded. See [End customers](../guides/end-customers.md#hashing-ids) |
 | `batchSize` | 200 | Flush automatically once this many events are waiting |
 | `maxRetries` | | Sink retries |
 
@@ -101,4 +105,4 @@ import { verifyRun } from "@kizari/recorder";
 
 ## Not in this version
 
-Wrappers for the OpenAI and Anthropic JavaScript SDKs, gateway mode, a background flush timer, and agent declaration. To declare a TypeScript agent, run `kizari agents declare` from the Python package (see [Agent inventory](../guides/agents.md)).
+Wrappers for the OpenAI and Anthropic JavaScript SDKs, gateway mode, a background flush timer, helpers for [grants of authority](../guides/authority.md#standing-grants) (record the events yourself with `run.record`), and agent declaration. To declare a TypeScript agent, run `kizari agents declare` from the Python package (see [Agent inventory](../guides/agents.md)).

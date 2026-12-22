@@ -67,7 +67,7 @@ KIZARI_CUSTOMER_SALT=... kizari customers key u_991
 
 The first labelled run adds an end customer. You can also send your own list, before or after any run, to add what your systems know about each end customer: a name, your own reference (a CRM or billing id), a segment such as `enterprise` and up to 20 attributes. None of it is required.
 
-- **CSV file from your machine:** `kizari customers sync customers.csv`. Add `--hash` if your recorder hashes ids: the ids are hashed on your machine with the same salt, so the raw ids are never sent. Add `--dry-run` to see what would change first.
+- **CSV file from your machine:** `kizari customers sync customers.csv` (`kizari` 0.4.0 or later). The key saved by `kizari login` can only send runs, so set `KIZARI_API_KEY` to an ingest key made under Settings, API keys, and `KIZARI_INGEST_URL` to `https://api.kizari.us`. Add `--hash` if your recorder hashes ids: the ids are hashed on your machine with the same salt, so the raw ids are never sent. Add `--dry-run` to see what would change first.
 - **CSV upload in the Workbench:** End customers, Upload a CSV list. You see a preview before anything is saved. The Workbench cannot hash ids, because your salt never leaves your machines.
 - **API:** `POST /v1/customers` with an ingest key, `{"customers": [{"id": "acct_acme", "name": "Acme Corp", "segment": "enterprise"}], "dry_run": false}`. Up to 1,000 rows a request. A key made with send only access cannot use it.
 - **One at a time:** owners and admins can change the name, reference and segment on an end customer's page.

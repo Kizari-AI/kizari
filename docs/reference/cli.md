@@ -16,7 +16,7 @@ The `kizari` command ships with the Python package: `pip install kizari`. Every 
 | `kizari authority SPEC RUNS...` | Check each recorded action against the grant that allowed it | none |
 | `kizari grant verify HISTORIES...` | Check grant histories: the chain of versions and issuer signatures | none |
 | `kizari grant check RUNS... --grants HISTORY` | Check each tool call against the grant it cites (`authority/0.2`) | none |
-| `kizari grant issue FILE`, `amend GRANT_ID FILE`, `revoke GRANT_ID` | Record a grant in hosted Kizari with a grant key | a grant key |
+| `kizari grant issue FILE`, `amend GRANT_ID FILE`, `revoke GRANT_ID` | Record a grant in hosted Kizari with a grant key | hosted Kizari |
 | `kizari reconcile CASES...` | Compare recorded claims with independent exports | none |
 | `kizari harm PREDICATE RUNS...` | Apply a harm predicate to runs | none |
 | `kizari policy verify HISTORY` | Check an exported policy history: every version hash and the order | none |
@@ -30,7 +30,7 @@ The `kizari` command ships with the Python package: `pip install kizari`. Every 
 | `kizari agents declare` | Build a signed inventory of an agent and its tools. Sent only with `--send` | hosted Kizari, only with `--send` |
 | `kizari agents verify INVENTORY` | Check an inventory file against the keys you trust | none |
 | `kizari customers key ID...` | Print the key an end customer id is recorded under with `KIZARI_CUSTOMER_SALT` | none |
-| `kizari customers sync FILE` | Send your list of end customers (names, references, segments) from a CSV file | your Kizari organisation |
+| `kizari customers sync FILE` | Send your list of end customers (names, references, segments) from a CSV file | hosted Kizari, with an ingest key |
 | `kizari login` | Sign in or sign up in the browser, and save a send only API key | hosted Kizari |
 | `kizari whoami` | Show which organisation and key are in use | hosted Kizari |
 | `kizari push RUNS...` | Upload recorded run directories | hosted Kizari |
@@ -171,7 +171,7 @@ kizari customers key ID...
 kizari customers sync customers.csv [--hash] [--dry-run] [--json]
 ```
 
-- Reads a CSV file with an `id` column and any of `account`, `kind`, `name`, `external_ref`, `segment` and `attr:<name>`, and sends it to your organisation with the key from `kizari login`, in batches of 1,000 rows.
+- Reads a CSV file with an `id` column and any of `account`, `kind`, `name`, `external_ref`, `segment` and `attr:<name>`, and sends it to your organisation in batches of 1,000 rows. The key saved by `kizari login` can only send runs, so set `KIZARI_API_KEY` to an ingest key made in the Workbench under Settings, API keys, and `KIZARI_INGEST_URL` to `https://api.kizari.us`.
 - `--hash` replaces each id and account with its key under `KIZARI_CUSTOMER_SALT`, as the recorder does, so names attach to hashed end customers and raw ids are not sent.
 - `--dry-run` shows what would be added and changed, and changes nothing.
 - An empty cell leaves a field as it is. A row never changes the kind or account that runs recorded; the output says when one was kept.

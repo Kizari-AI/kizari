@@ -6,7 +6,7 @@ authorised, what actually happened and what evidence is missing.
 
 | Path | Package | What |
 | --- | --- | --- |
-| `python/` | [`kizari`](https://pypi.org/project/kizari/) on PyPI | Recorder, event schema, hash chain, Ed25519 signing, offline verifier, evidence bundles, anchors, report verification, trace importers, authority checks and reconciliation findings |
+| `python/` | [`kizari`](https://pypi.org/project/kizari/) on PyPI | Recorder, event schema, hash chain, Ed25519 signing, offline verifier, evidence bundles, anchors, report verification, trace importers, policy and authority checks, grants of authority and reconciliation findings |
 | `js/` | [`@kizari/recorder`](https://www.npmjs.com/package/@kizari/recorder) on npm | Recorder for TypeScript, byte compatible with the Python recorder |
 
 Everything here runs on your own machine without a Kizari account, and the
@@ -31,8 +31,8 @@ For TypeScript agents, see [js/README.md](js/README.md).
 The full documentation is at https://docs.kizari.us and its source is in
 [docs/](docs/): quick starts, an integration guide written as a checklist,
 the recorder and framework pages for Python and TypeScript, guides for keys,
-redaction, bundles, anchors, authority checks and reconciliation, and the
-hosted service (sending runs, the Workbench, the HTTP API). For an AI coding
+redaction, bundles, anchors, authority checks, reconciliation, policies, agent
+groups and end customers, and the hosted service (sending runs, the Workbench, the HTTP API). For an AI coding
 assistant, https://docs.kizari.us/llms-full.txt is the whole of it in one
 plain text file.
 
@@ -41,8 +41,10 @@ plain text file.
 The formats are versioned and documented next to the code that reads them:
 event schema 0.1 (`python/src/kizari/schema/event-0.1.json`), evidence
 bundles 0.1 and 0.2, anchors `kizari-anchor/0.1`, findings
-`kizari.finding/0.1` with the rules `reconcile/0.1` and `authority/0.1`. A
-newer verifier keeps verifying older formats. Changes are listed in each
+`kizari.finding/0.1`, policies `kizari-policy/1` and `/2`, grants
+`kizari-grant/1`. The full list is at
+https://docs.kizari.us/reference/configuration/. A newer verifier keeps
+verifying older formats. Changes are listed in each
 package's `CHANGELOG.md`.
 
 ## What a verification does and does not prove

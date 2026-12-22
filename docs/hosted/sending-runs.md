@@ -13,7 +13,7 @@ Before the first signed run arrives, the agent's public signing key must be regi
 ## From a terminal: login and push
 
 ```bash
-python -m pip install "kizari>=0.2.0"   # 0.1.0 has no browser login; 0.2.0 adds kizari agents declare
+python -m pip install "kizari>=0.4.0"   # what each release adds is listed under Configuration
 kizari login --signing-key agent.pub    # opens the browser: sign in or sign up, pick or name your organisation, approve
 kizari whoami                           # organisation, key prefix and role
 kizari push runs/<run_id>               # upload runs recorded to files (safe to repeat)
@@ -32,7 +32,7 @@ kizari logout
 ## From a server or container: an API key in the environment
 
 1. In the Workbench, open Settings, Signing keys and register the contents of `agent.pub`.
-2. Open Settings, API keys and create a key. Copy it once; it is not shown again.
+2. Open Settings, API keys and create a key with the role Ingest. Copy it once; it is not shown again.
 3. Give it to the agent as secrets:
 
 ```bash
@@ -74,14 +74,17 @@ To use a key made in the Workbench with the CLI, for example in CI:
 echo "$KIZARI_API_KEY" | kizari login --key-stdin --url https://api.kizari.us
 ```
 
-### Two kinds of key
+### Kinds of key
 
 | Key | Made by | Can do |
 | --- | --- | --- |
 | Send only | `kizari login` | Send runs, `whoami`. No reads at all |
-| Ingest key | Settings, API keys | Send runs, and read the summary and event envelopes (types, times, actors and hashes, never payloads) of a run whose id it knows |
+| Ingest key | Settings, API keys | Send runs, and read the summary and event envelopes (types, times, actors and hashes, never payloads) of a run whose id it knows. Send your list of end customers |
+| Investigator key | Settings, API keys, role Investigator (owners only) | Read the summary and event envelopes of a run whose id it knows. It cannot send runs |
+| Policy key | Settings, API keys, role Policy | Write policy versions with `kizari policy push`, `whoami`. Nothing else |
+| Grant key | Settings, API keys, role Grant | Issue, amend and revoke grants of authority with `kizari grant issue`, `amend` and `revoke`, `whoami`. Nothing else |
 
-Revoke either kind under Settings, API keys.
+Give each system the key for its own job. Revoke any of them under Settings, API keys.
 
 ## What happens when a batch arrives
 
@@ -102,6 +105,7 @@ A batch that fails is rejected whole with an error code. The recorder retries, t
 | `unknown_key` | The agent's public key is not registered to this organisation | Register `agent.pub` under Settings, Signing keys |
 | `invalid api key` (401) | Wrong or revoked key, or a key for another deployment | Create a new key, check `KIZARI_INGEST_URL` |
 | `not_accepted` (409) with a send only key | The run id already exists with different content, or the batch does not start where the stored run ends | Send the run again from its first event with the same content, or record a new run |
+| `plan_limit` (429) | The Free plan's 5,000 runs for this month are used up | Wait for the first of the month (UTC) or move to a bigger plan. Runs already started can still finish |
 | Nothing sent, no error | The process exited before the background flush | Call `flush()` before exit |
 | `RuntimeError: no Kizari API key` | `HttpSink()` found no saved login and no environment variables | Run `kizari login` or set `KIZARI_API_KEY` |
 

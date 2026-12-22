@@ -22,10 +22,14 @@ Read https://docs.kizari.us/llms-full.txt first and use only the APIs documented
 there. Follow the page "Integration guide" step by step.
 
 Rules:
-- Use the package `kizari` (Python) or `@kizari/recorder` (TypeScript), version 0.2.0 or later.
+- Use the package `kizari` (Python) or `@kizari/recorder` (TypeScript), version 0.4.0 or later.
 - Initialise the recorder once at process start.
 - Open one run per unit of work (one request, ticket or job) and store the run id
   with our own record of that work.
+- Keep the agent id the same for every run of the same agent. Put the session, pod
+  or deployment in `instance` and production or staging in `environment`.
+- If the agent serves our customers, label each run with `customer` using an id that
+  does not identify a person. Never use an email address or phone number.
 - Record each model call exactly once. If a framework integration exists for our
   framework, use it instead of wrapping the client.
 - Record every tool that acts on another system, and every approval with an honest
@@ -48,5 +52,8 @@ and anything in the agent that you could not record and why.
 - The command line tool is in the Python package only.
 - `kizari replay` and `kizari sign` are not in the open package.
 - Declaring the agent is `recorder.declare(tools=..., framework=...)` on the recorder that `kizari.init` returns, or `kizari agents declare` from a terminal. It needs `kizari` 0.2.0 or later and is Python only. It is optional and lists names only; it is not a scan of the machine.
+- `customer`, `environment`, `instance` and `groups` are options of the recorder and of a run, from 0.3.0. They are not part of `snapshot_config`. An `agent_id` must not hold a session id, a pod name or a customer id.
+- `kizari.use_grant(...)` and `record_grant` are Python only. They record which grant of authority a tool call cites. They do not check or block the call.
+- The key saved by `kizari login` can only send. Policies, grants and lists of end customers need their own key from the Workbench, see [Sending runs](../hosted/sending-runs.md#kinds-of-key).
 - The npm package is `@kizari/recorder`. An older placeholder named `kizari-npm` is not the recorder.
 - Hosted ingest is `https://api.kizari.us`. The Workbench is `https://app.kizari.us`.

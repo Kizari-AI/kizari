@@ -16,7 +16,6 @@ Declaring is optional. Recording, verifying and every check work without it.
 
 Declaring needs `kizari` 0.2.0 or later. The TypeScript recorder does not declare yet; a TypeScript agent can be declared from a terminal with `kizari agents declare`, below.
 
-
 ```python
 from kizari.recorder import HttpSink, Recorder
 
@@ -50,7 +49,7 @@ Each distinct `agent_id` is listed as its own agent, and a policy names agents b
 | The session, pod or deployment | `instance` | `pod-7`, `0c8a88312389` |
 | Where it runs | `environment` | `production`, `staging`, `synthetic` |
 | The job it does | `groups` | `refunds`, `support` |
-| Your own customer it worked for | `customer` (see the end customers guide) | `acme` |
+| Your own customer it worked for | `customer` (see [End customers](end-customers.md)) | `acme` |
 
 ```python
 recorder = Recorder(agent_id="refund-bot", agent_version="3", sink=sink,
@@ -63,13 +62,13 @@ with recorder.run(trigger="ticket", instance=session_id):  # one run may name it
 
 In TypeScript the options are `environment`, `instance` and `groups` on `new Recorder({...})` and on `startRun({...})`.
 
-All three are optional and go on the run.start event only when given, so a run without them is byte for byte what it was before. They are what the recorder said, signed with the run, not proof of where or for what the agent ran. A group label adds the agent to that group; it never takes it out of one.
+All three need `kizari` or `@kizari/recorder` 0.3.0 or later. They are optional and go on the run.start event only when given, so a run without them is byte for byte what it was before. They are what the recorder said, signed with the run, not proof of where or for what the agent ran. A group label adds the agent to that group; it never takes it out of one.
 
 The recorder logs one warning when an `agent_id` ends in what looks like a session or customer part (a UUID, 8 or more hex characters with a digit, or 6 or more digits). It never changes the id. The Workbench lists the environments an agent ran in and how many instances ran under its name.
 
 ## Groups
 
-A group collects the agents that do the same job, so you can read them together and, later, point a policy at the job instead of at each id. Owners and admins create groups on the Agents page under Groups. The short name `new` is kept for the Workbench, and creating a group never changes one that already has its short name, even a retired one. Each save keeps a new version; the history lists who changed what and when, and a retired group keeps its history.
+A group collects the agents that do the same job, so you can read them together and point a policy at the job instead of at each id. Owners and admins create groups on the Agents page under Groups. The short name `new` is kept for the Workbench, and creating a group never changes one that already has its short name, even a retired one. Each save keeps a new version; the history lists who changed what and when, and a retired group keeps its history.
 
 An agent belongs to a group when any of these is true, and never when it is listed under "Never these agents":
 

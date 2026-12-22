@@ -6,7 +6,7 @@ The Workbench at [app.kizari.us](https://app.kizari.us) is where a team reviews 
 
 The first page of an organisation shows the last 30 days: runs received, top agents, how much of the evidence is verified, the harm rate found by replays, recent runs and the latest reports. Above them is the list of investigations: each open case with its number of runs, the stage it is at (runs, harm rule, replays, report, reported) and what it is waiting on, such as an owner's approval of a replay, with a link to that step. For a case opened from a flag, the harm rule link starts the rule from the flagged event. A viewer, who cannot change a case, is told who has to act and gets a link that opens the case. When there are more open cases than the list holds, "All open cases" opens the list of cases showing only the open ones. If the cases or the reports cannot be read, the page says so instead of showing none. A new organisation shows the steps to get its first run in.
 
-The sidebar is in two groups. Record holds what is recorded and watched: Runs, Agents, Policies and Monitoring. Investigate holds what is done when a run is disputed: Cases, Replays and Reports.
+The sidebar is in two groups. Record holds what is recorded and watched: Runs, Agents, End customers, Policies, Authority and Monitoring. Investigate holds what is done when a run is disputed: Cases, Replays and Reports.
 
 ## Runs
 
@@ -43,7 +43,13 @@ A case opened from a flag on the Monitoring page keeps which flag it came from. 
 
 The Agents page lists the agents your recorders declared, with their versions, framework and tools, next to the agents whose runs are stored. An agent is shown as recording (declared, with runs stored), declared with no run stored, or recording without a declaration. See [Agent inventory](../guides/agents.md) for how a recorder declares. The **Grants in force** column lists the grants of authority under Authority that name the agent and are in force now, linked to each grant; grants that have not started yet are counted apart. It reads the grant registry, not the runs, so it shows what the agent is allowed, not what it used.
 
+**Groups** (on the Agents page) collects agents that do the same job, by id, by id pattern or by a label their recorder sends. A policy, a Slack channel or a webhook can then name the group. Owners and admins create groups; each save keeps a new version. See [Groups](../guides/agents.md#groups).
+
 A declaration is what the declarer said. It is not proof that every agent is listed or that an agent has exactly these tools; the recorded runs show what an agent called. Nothing looks for agents on your systems.
+
+## End customers
+
+If your recorder labels runs with the customer they served, the End customers page lists those businesses and people, most recent run first, with their runs, flags and open cases. The first labelled run adds an end customer. Owners and admins can also upload a CSV list with names, references and segments, and see a preview before anything is saved. Runs and Monitoring can be filtered by end customer. See [End customers](../guides/end-customers.md).
 
 ## Policies
 
@@ -78,6 +84,10 @@ Once a month has ended, Kizari writes a monthly record of your policies (Policie
 **Try on stored runs** sits next to the save button while the form has a machine check. It holds the draft's checks against the runs you already keep, from the last day, 7, 30 or 90 days, as if the draft had been in force for the whole window, and lists what they would have matched. Nothing is saved: no version, no flag. When the draft is a change to a saved policy, the answer also compares it with the flags the saved policy has on the same events: which both flag, which only the draft would flag and which only the saved policy flagged. The same open rules that check arriving runs are used, and times are the recorder's. Runs are taken newest first, and one try checks at most 500 runs within about 20 seconds; past that the answer says how many runs were left out. A check that could not be made because a payload is not kept is counted, not taken as no match. A run is checked whole or left out: its payloads are counted and sized before any is opened. The result counts events; when one event matches two checks, it also says how many check matches there were. Editing the draft, or the window, hides the result until it is tried again. Owners and admins try a draft from the policy form; investigators get the same form with only the try button, since a try reads payloads; viewers do not get it. Each try is noted in the audit log.
 
 When you write a policy, the form offers your agents and their declared tools to pick for the "Agents it covers" and "Tools it covers" boxes. The boxes still take any name, so a policy can be written before its agent has recorded. A typed name that matches no declared or recorded agent is pointed out, because names are matched exactly.
+
+## Authority
+
+The Authority page lists your organisation's grants of authority: which agent may use which tools, on what, up to which limits and until when. Owners and admins issue, amend and revoke grants; every member can read them. Each change is a new version, timestamped with the hourly anchor, and **Download history** gives a file that `kizari grant verify` checks offline. Your own approval system can write grants too, with a grant key. Kizari records grants and checks recorded calls against them. It does not block a call. See [Grants kept in hosted Kizari](../guides/authority.md#grants-kept-in-hosted-kizari).
 
 ## Monitoring
 
@@ -126,7 +136,7 @@ A Kizari investigator works from a draft package that holds the case's evidence 
 
 | Page | What |
 | --- | --- |
-| API keys | Create and revoke ingest keys (see [Sending runs](sending-runs.md)) and policy keys, which let your CI push policy files (see [Policies](../guides/policies.md#keeping-policies-in-a-repository)) |
+| API keys | Create and revoke ingest keys (see [Sending runs](sending-runs.md)), policy keys, which let your CI push policy files (see [Policies](../guides/policies.md#keeping-policies-in-a-repository)), and grant keys, which let your approval system record grants (see [Authority checks](../guides/authority.md#grants-from-your-own-approval-system)) |
 | Signing keys | Register and revoke the public keys of your agents |
 | Members | Invite people and set roles |
 | Model providers | Keys used for replays |

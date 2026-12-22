@@ -27,6 +27,10 @@ kizari.init(
 | `sink` | `MemorySink()` | Where events go: `FileSink(dir)`, `HttpSink()`, `MemorySink()`, or any object with `write(events, blobs)` |
 | `redactor` | none | A `kizari.Redactor`. See [Redaction](../guides/redaction.md) |
 | `fail_closed_tools` | empty | Names of tools that must not run while capture is down |
+| `environment` | none | Where the agent runs, such as `production` or `staging` |
+| `instance` | none | The pod, session or deployment. Use this instead of putting it in `agent_id` |
+| `groups` | none | Labels of the [agent groups](../guides/agents.md#groups) the agent belongs to |
+| `customer_salt` | `KIZARI_CUSTOMER_SALT` | Hash end customer ids with this salt before they are recorded. See [End customers](../guides/end-customers.md#hashing-ids) |
 | `spill_dir` | none | Directory for batches the sink could not take after retries |
 | `max_queue` | 10,000 | Events waiting before the recorder starts dropping and writes a `gap` |
 | `batch_size` | 200 | Events per write to the sink |
