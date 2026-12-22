@@ -1,5 +1,9 @@
 # Changelog: @kizari/recorder (TypeScript)
 
+## 0.4.0 (2026-12-22)
+
+- No changes to the recorder. The version moves with the Python package, which adds end customer lists, monthly policy records, grant findings in bundles, policies for agent groups and an assisted policy and prompt comparison in 0.4.0. The package now names National Meridian LLC as its author.
+
 ## 0.3.0 (2026-12-21)
 
 - End customers: `recorder.run({ customer })`, `startRun({ customer })` and `withCustomer()` label a run with the end customer it served (an id, or `{ id, account, kind }`). The label is written into `run.start` under `customer`, as the Python package writes it. With `customerSalt` or `KIZARI_CUSTOMER_SALT`, ids are replaced by `h1:` and their HMAC-SHA256 under the salt, the same keys the Python package gives. Runs without a label are unchanged.

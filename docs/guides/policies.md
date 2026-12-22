@@ -22,6 +22,8 @@ The text of a version is JSON in the format `kizari-policy/1`:
 
 A check of kind `requires_grant` says instead that a tool call it matches needs a [grant of authority](authority.md) (see [Calls that need a grant](#calls-that-need-a-grant)). A version with such a check has the format `kizari-policy/2`; every other version is still written as `kizari-policy/1`, byte for byte as before. Releases before the one that added `/2` refuse a `/2` version, so upgrade before you check a history that holds one.
 
+`scope` limits the policy. `agents` and `tools` name agent ids and tools; an empty list means every one. Two more keys are optional and written only when given: `groups` names [agent groups](agents.md#groups) by short name, and `environments` names the environments a recorder states (`production`, `staging`). See [Policies for a group](#policies-for-a-group). Releases before the one that added these keys refuse a version that has either key, rather than read it as covering every agent, so upgrade before you check such a history.
+
 Around that text, a version records its number, the hash of the version before it, whether it is `active` or `retired`, the time it takes effect, the time it was written and who wrote it. The version hash covers all of these, so none can be changed afterwards without the hash changing.
 
 ## Checking a history
@@ -105,6 +107,26 @@ A match is a flag. It says that a check matched what the agent recorded, by the 
 
 The hosted service runs the same function on every run as it arrives and lists the flags under Monitoring in the Workbench. It only keeps the record. Nothing an agent does is blocked, delayed or refused because of a check.
 
+## Policies for a group
+
+A policy can cover the agents that do one job instead of a list of ids:
+
+```json
+"scope": {"agents": [], "tools": [], "groups": ["refunds"], "environments": ["production"]}
+```
+
+With both `agents` and `groups` empty, the policy covers every agent. Otherwise it covers the agents it names and the members of the groups it names. Membership is decided for each event by the group version in force when the recorder wrote the event, with the agent id, environment and labels that the run's `run.start` stated, so moving an agent into a group today does not change what was true of last week's runs. `environments` narrows either case to runs that stated one of them; a run that stated no environment is outside.
+
+A flag of such a policy lists the groups, each with its version, that put the agent in scope (`groups`), or none when the policy names the agent itself. When the answer depends on a group whose history is not at hand, the check is not made (reason `group`), never passed.
+
+`kizari policy check` takes the group histories exported from the Workbench with `--group`, one file per group:
+
+```sh
+kizari policy check refunds.history.json runs/RUN_ID --group refunds.group.json
+```
+
+A group history whose versions do not match their content hashes is not used. Group versions are not chained like policy versions, so the hashes show each version is the text it names, not that none was left out.
+
 ## Calls that need a grant
 
 A policy can say that a tool call needs a grant of authority, for example "every refund over 100 USD is made under a grant":
@@ -161,6 +183,59 @@ What happens on each push:
 - The repository is where these policies are kept. If someone retires such a policy in the Workbench while its file is still in the repository, the next push makes it active again. Change the file instead.
 
 The commit and repository are what your CI states. Kizari records them as sent and does not check them against the repository. `kizari policy push --dry-run` checks the files and shows what would be sent without sending anything. Outside GitHub Actions, pass `--repo` and `--commit` (the commit defaults to `git rev-parse HEAD`).
+
+## The monthly record
+
+Hosted Kizari writes one for your organisation in the hour after each calendar month (UTC) ends; download it from Policies > Monthly records in the Workbench. For each month, a record in the format `kizari-policy-month/1` lists every policy that had a version written by the end of the month:
+
+- `head`: the latest version written by the end of the month, by number and hash.
+- `in_force`: which version applied over which part of the month. A retirement is listed with the state `retired`.
+- `written`: the versions written during the month.
+- `acknowledgements`: who recorded that they read which version during the month, members of your organisation and customers who used a link. A customer is named by a hash of their email address (`email_hash`), not the address, so you can share the record outside your organisation. Someone who knows the address can confirm it: the hash is SHA-256 over the canonical JSON of `kind` (`kizari-ack-email/1`), `tenant_id` and the address trimmed and in lower case. A common address can be guessed by trying it, so treat the hash as hiding the address, not as encryption.
+- `flags`: how many policy flags were raised during the month, and on how many runs.
+
+The record has a hash (`record_hash`) over everything except the hash itself, the anchors and any later signatures. That hash is timestamped by public timestamp authorities, the same way as policy versions, so a record cannot be changed afterwards without it showing. A record is only made once its month has ended, and a timestamp from before the end of the month is reported as a problem.
+
+Check a record offline:
+
+```bash
+kizari policy month record-2026-12.json --history refunds.json --history discounts.json
+```
+
+For each history you give, the command works out `head`, `in_force` and `written` again and compares them with the record. It also checks that every acknowledgement names a real version by its hash. Versions cannot be backdated, so a version written after the month cannot change what that month's record says. A policy whose history you did not give is listed as not worked out again.
+
+The acknowledgements and flag counts are what Kizari stored. The record lists them under `stated`: a history can confirm that an acknowledgement names a version that exists, not that the person read it, and the flag counts cannot be recomputed without the runs.
+
+## Comparing a policy with an agent's prompt (assisted)
+
+A policy can say one thing and the agent's system prompt another. An assisted review (format `kizari-policy-prompt/1`) puts one policy version next to one recorded system prompt. A language model splits the policy into requirements and says for each whether the prompt states it (`stated`, `partly`, `conflicts`) or not (`not_found`), quoting both texts.
+
+This is a reading aid. A review is not a finding, a flag or a verdict, and it is always marked `assisted`.
+
+What the code does with the model's answer:
+
+- Each quoted passage is looked up in the policy and in the prompt. A point with a passage that is not there is listed as `unconfirmed`, with the reason and what the model claimed.
+- Policy lines that no point quotes are listed under `unaddressed`, so you can see what the answer skipped.
+- The answer is kept word for word under `answer`, so that it can be read again later. An answer that is not in the form asked for is refused, not read in part.
+
+`kizari.policy_prompt.build_request` gives the text to send to a model and `build_review` makes the review from its answer. The package never calls a model itself. Hosted Kizari does not run this comparison yet.
+
+Check a review offline:
+
+```bash
+kizari policy prompt review.json --history refunds.json --prompt system-prompt.txt
+```
+
+With the history and the prompt, the command reads the model's answer again and compares the result. Use `--payload` instead of `--prompt` to read the prompt from the recorded payload.
+
+What a check does not show:
+
+- That the model judged a point well, or that a requirement listed as `not_found` is truly missing. Read the passages yourself.
+- That the named model wrote the answer. The review records what was stated when it was made.
+- That the agent followed the prompt or the policy.
+- That the prompt did not steer the model. The prompt is untrusted text and is passed to the model as material to compare, which lowers that risk but does not remove it.
+
+**A review is as sensitive as the prompt.** It has no field for the prompt, only its hash, but `answer` holds everything the model wrote, and the model read the whole prompt. It can repeat any part of it, also in places the listed points do not show, such as a long note or a key nobody asked for. Store and share a review as you would the prompt itself.
 
 ## What the record shows, and what it does not
 

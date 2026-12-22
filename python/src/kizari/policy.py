@@ -41,6 +41,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from .canonical import HASH_PREFIX, canonical_bytes
+from .groups import _ENV as _ENV_LABEL
+from .groups import GroupError, is_slug, members_at, version_at
 from .harm import HarmPredicate, PredicateError
 
 CONTENT_FORMAT = "kizari-policy/1"
@@ -68,6 +70,13 @@ MAX_CONTENT_BYTES = 64_000
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z")
 _HASH = re.compile(r"sha256:[0-9a-f]{64}")
 _CHECK_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+#: What a scope may name. ``agents`` and ``tools`` are always written; ``groups`` (agent group short
+#: names, :mod:`kizari.groups`) and ``environments`` (what the recorder said in ``environment``) only
+#: when given, so a version without them keeps the bytes earlier releases wrote. Releases before
+#: these keys refuse a version that has them (an unknown scope key), rather than read it wrongly.
+SCOPE_KEYS = ("agents", "tools", "groups", "environments")
+_SCOPE_OPTIONAL = ("groups", "environments")
+_SCOPE_TEXT = "scope may name agents, tools, groups and environments"
 
 
 class PolicyError(ValueError):
@@ -94,6 +103,12 @@ def _names(value: Any, what: str) -> tuple[str, ...]:
         raise PolicyError(f"scope.{what} must be a list of at most 50 names")
     if len(set(value)) != len(value):
         raise PolicyError(f"scope.{what} names a value twice")
+    if what == "groups" and not all(is_slug(x) for x in value):
+        raise PolicyError("scope.groups names group short names: 1 to 40 lower case letters, digits, _ or -")
+    if what == "environments" and not all(_ENV_LABEL.fullmatch(x) for x in value):
+        raise PolicyError("scope.environments names environments: letters, digits, . _ : / or -, at most 64")
+    if what in _SCOPE_OPTIONAL and not value:
+        raise PolicyError(f"scope.{what} is left out when empty")
     return tuple(value)
 
 
@@ -112,9 +127,10 @@ def _content(doc: Any) -> PolicyContent:
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
         raise PolicyError(f"text must be 1 to {MAX_TEXT} characters")
     scope = doc.get("scope", {})
-    if not isinstance(scope, Mapping) or set(scope) - {"agents", "tools"}:
-        raise PolicyError("scope may name agents and tools")
+    if not isinstance(scope, Mapping) or set(scope) - set(SCOPE_KEYS):
+        raise PolicyError(_SCOPE_TEXT)
     scope_out = {k: _names(scope.get(k, []), k) for k in ("agents", "tools")}
+    scope_out.update({k: _names(scope[k], k) for k in _SCOPE_OPTIONAL if k in scope})
     raw = doc.get("checks", [])
     if not isinstance(raw, list) or len(raw) > 20:
         raise PolicyError("checks must be a list of at most 20 checks")
@@ -161,13 +177,17 @@ def build_content(*, title: str, text: str, scope: Mapping[str, Any] | None = No
     """The text of a policy version, in canonical form. Raises PolicyError when it is not valid."""
     scope = {} if scope is None else scope
     if not isinstance(scope, Mapping):
-        raise PolicyError("scope may name agents and tools")
-    unknown = sorted(set(scope) - {"agents", "tools"}, key=str)
+        raise PolicyError(_SCOPE_TEXT)
+    unknown = sorted(set(scope) - set(SCOPE_KEYS), key=str)
     if unknown:
-        raise PolicyError(f"scope has an unknown key {unknown[0]!r}; it may name agents and tools")
+        raise PolicyError(f"scope has an unknown key {unknown[0]!r}; {_SCOPE_TEXT}")
     # A list or tuple is copied. Anything else, a bare string included, goes through as it is
     # and is refused below, never split into characters.
     names = {k: list(scope[k]) if isinstance(scope.get(k), (list, tuple)) else scope.get(k, []) for k in ("agents", "tools")}
+    for k in _SCOPE_OPTIONAL:      # written only when given, so other versions keep their bytes
+        v = list(scope[k]) if isinstance(scope.get(k), (list, tuple)) else scope.get(k, [])
+        if v != []:
+            names[k] = v
     if checks is not None and not isinstance(checks, (list, tuple)):
         raise PolicyError("checks must be a list of at most 20 checks")
     listed = [dict(c) if isinstance(c, Mapping) else c for c in checks or []]
@@ -485,9 +505,49 @@ def in_force(doc: Any, at: str | dt.datetime, *, include_retired: bool = False, 
 
 
 # ---------------------------------------------------------------- machine checks on recorded events
+def _who(content: PolicyContent, when: str, agent_id: str | None, agent_known: bool, environment: str | None,
+         labels: Any, groups: Mapping[str, Any] | None) -> tuple[str, list[dict], list[str]]:
+    """Whether a run's agent is inside a version's scope of agents, groups and environments at ``when``.
+
+    Answers ``("in", cited, [])``, ``("out", [], [])``, ``("agent", [], [])`` when the run's
+    agent is not known, or ``("group", [], missing)`` when the answer depends on a group whose
+    history was not given (or cannot be read). ``cited`` lists each group, with the version in
+    force at ``when``, that put the agent inside; it is empty when the scope names the agent, or
+    names neither agents nor groups."""
+    agents, named = content.scope.get("agents", ()), content.scope.get("groups", ())
+    envs = content.scope.get("environments", ())
+    if not (agents or named or envs):
+        return "in", [], []
+    if not agent_known:
+        return "agent", [], []
+    if envs and environment not in envs:
+        return "out", [], []
+    if not (agents or named) or agent_id in agents:
+        return "in", [], []
+    cited, missing = [], []
+    for slug in named:
+        history = None if groups is None else groups.get(slug)
+        if history is None:
+            missing.append(slug)
+            continue
+        try:
+            member, _ = members_at(slug, history, when, agent_id, environment, labels)
+        except (GroupError, KeyError, TypeError, ValueError):
+            missing.append(slug)
+            continue
+        if member:
+            cited.append({"group": slug, "version": version_at(history, when)["version"]})
+    if cited:
+        return "in", cited, []
+    if missing:
+        return "group", [], missing
+    return "out", [], []
+
+
 def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, agent_id: str | None = None,
                  agent_known: bool = True, from_seq: int = 0, until_seq: int | None = None,
-                 kinds: Any = ("harm",)) -> dict:
+                 kinds: Any = ("harm",), environment: str | None = None, labels: Any = (),
+                 groups: Mapping[str, Any] | None = None) -> dict:
     """Apply the machine checks of one policy to the events of one run.
 
     ``versions`` are the policy's versions in order (``version``, ``hash``, ``state``,
@@ -507,6 +567,17 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
 
     Only checks of the ``kinds`` given are applied (``harm`` by default). A ``requires_grant``
     check says more than "this event matched": see :func:`apply_grant_checks`.
+
+    A scope may also name agent ``groups`` and ``environments``. The run's agent is inside when
+    the scope names it, or when it is a member of a named group by the group version in force
+    when the event was recorded (:func:`kizari.groups.members_at`, with the run's
+    ``environment`` and ``labels`` as its run.start stated them); and, when environments are
+    named, the run stated one of them (a run that stated none is outside). ``groups`` maps each
+    group's short name to its versions (``version``, ``created_at``, ``content``, ``state``).
+    A flag of a version whose scope names groups lists the ``groups`` (short name and version)
+    that put the agent inside, empty when the scope names the agent itself. When the answer
+    depends on a group whose versions were not given, the check is not made (``reason``
+    "group", with the ``groups`` missing).
     """
     kinds = set(kinds)
     parsed = []
@@ -528,15 +599,19 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
         if current is None or current[0]["state"] == "retired":
             continue
         v, content = current
-        agents, tools = content.scope.get("agents", ()), content.scope.get("tools", ())
-        if agents and agent_known and agent_id not in agents:
+        tools = content.scope.get("tools", ())
+        if not any(c.kind in kinds and e.get("type") == c.predicate.event for c in content.checks):
             continue
+        who, cited, missing = _who(content, when, agent_id, agent_known, environment, labels, groups)
+        if who == "out":
+            continue
+        by_group = bool(content.scope.get("groups"))
         for check in content.checks:
             if check.kind not in kinds or e.get("type") != check.predicate.event:
                 continue
-            if agents and not agent_known:
+            if who in ("agent", "group"):
                 unreadable.append({"event_seq": e["seq"], "check_id": check.id, "version": v["version"],
-                                   "reason": "agent"})
+                                   "reason": who, **({"groups": missing} if who == "group" else {})})
                 continue
             h = e.get("payload_hash")
             if h not in payloads:
@@ -549,12 +624,14 @@ def apply_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, age
             if check.predicate.matches(e, payload):
                 flags.append({"event_seq": e["seq"], "event_id": e.get("event_id"), "event_type": e.get("type"),
                               "time": e.get("ts"), "time_source": "recorder", "version": v["version"],
-                              "version_hash": v["hash"], "check_id": check.id, "check_kind": check.kind})
+                              "version_hash": v["hash"], "check_id": check.id, "check_kind": check.kind,
+                              **({"groups": cited} if by_group else {})})
     return {"rule_version": CHECK_RULE_VERSION, "flags": flags, "unreadable": unreadable, "undated": undated}
 
 
 def apply_grant_checks(versions: Any, events: Any, payloads: Mapping[str, Any], *, agent_id: str | None = None,
-                       agent_known: bool = True, closed: bool | None = None) -> dict:
+                       agent_known: bool = True, closed: bool | None = None, environment: str | None = None,
+                       labels: Any = (), groups: Mapping[str, Any] | None = None) -> dict:
     """Apply the ``requires_grant`` checks of one policy to one run (rule ``policy-grant/0.1``).
 
     A tool call that matches such a check (held against the version in force when it was recorded,
@@ -578,7 +655,8 @@ def apply_grant_checks(versions: Any, events: Any, payloads: Mapping[str, Any], 
     for e in events:
         if e.get("type") == "authority.use" and e.get("parent_id"):
             uses.setdefault(e["parent_id"], []).append(e["seq"])
-    res = apply_checks(versions, events, payloads, agent_id=agent_id, agent_known=agent_known, kinds=(GRANT_KIND,))
+    res = apply_checks(versions, events, payloads, agent_id=agent_id, agent_known=agent_known, kinds=(GRANT_KIND,),
+                       environment=environment, labels=labels, groups=groups)
     flags, waiting, cited = [], [], []
     for f in res["flags"]:
         if any(s > f["event_seq"] for s in uses.get(f["event_id"], [])):
@@ -591,7 +669,33 @@ def apply_grant_checks(versions: Any, events: Any, payloads: Mapping[str, Any], 
             "cited": cited, "unreadable": res["unreadable"], "undated": res["undated"]}
 
 
-def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str | None = None) -> dict:
+def group_histories(docs: Any) -> dict[str, list[dict]]:
+    """Group histories by short name, from documents as the Workbench exports one group
+    (``slug`` and ``versions``, each with ``version``, ``created_at``, ``content``, ``state`` and
+    ``content_hash``). A version whose content does not match its hash, or cannot be read, makes
+    its whole group unusable: the group is left out, so a check that depends on it is reported as
+    not made rather than read with a gap. Group versions are not chained like policy versions,
+    so this shows each version is what its hash names, not that none was left out."""
+    from .groups import group_hash, parse_group
+    out: dict[str, list[dict]] = {}
+    for d in docs:
+        if not isinstance(d, Mapping) or not is_slug(d.get("slug")) or not isinstance(d.get("versions"), list):
+            raise PolicyError("a group history has a slug and a list of versions")
+        try:
+            versions = [{"version": int(v["version"]), "created_at": str(v["created_at"]), "content": v["content"],
+                         "state": v.get("state", "active")} for v in d["versions"]]
+            ok = all(group_hash(v["content"]) == h["content_hash"] for v, h in zip(versions, d["versions"]))
+            for v in versions:
+                parse_group(v["content"])
+        except (GroupError, KeyError, TypeError, ValueError, AttributeError):
+            ok = False
+        if ok:
+            out[d["slug"]] = versions
+    return out
+
+
+def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str | None = None,
+              groups: Mapping[str, Any] | None = None) -> dict:
     """:func:`apply_checks` for an exported history. The history must check out first (anchors are
     not looked at here: use :func:`check_history` with timestamp roots for those). The agent is the
     one the run's first event names; when that event's payload is not in ``payloads`` the agent
@@ -601,22 +705,29 @@ def check_run(doc: Any, events: Any, payloads: Mapping[str, Any], *, head: str |
     caller checks that (``kizari policy check`` does), because a payload is evidence only by its hash.
 
     The checks that say a tool call needs a grant are applied too (:func:`apply_grant_checks`):
-    ``grant_flags`` and ``grant_waiting``, with the run taken as closed once it has a ``run.end`` event."""
+    ``grant_flags`` and ``grant_waiting``, with the run taken as closed once it has a ``run.end`` event.
+
+    ``groups`` (from :func:`group_histories`) is needed for a policy whose scope names groups; the
+    run's environment and labels are read from its run.start as the store reads them."""
+    from .identity import read_groups, read_label
     doc = _load(doc)
     chain = {k: v for k, v in doc.items() if k != "anchors"}
     res = check_history(chain, head=head)
     if not res.ok:
         raise PolicyError(f"the history does not check out: {res.problems[0]['problem']}")
     events = list(events)
-    agent, known = None, False
+    agent, known, env, labels = None, False, None, []
     for e in events:
         if e.get("type") == "run.start":
             if e.get("payload_hash") in payloads:
                 start = payloads[e["payload_hash"]]
                 agent, known = (start.get("agent_id") if isinstance(start, Mapping) else None), True
+                if isinstance(start, Mapping):
+                    env, labels = read_label(start.get("environment")), read_groups(start.get("groups")) or []
             break
-    out = apply_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known)
-    grants = apply_grant_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known)
+    said = {"environment": env, "labels": labels, "groups": groups}
+    out = apply_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known, **said)
+    grants = apply_grant_checks(doc["versions"], events, payloads, agent_id=agent, agent_known=known, **said)
     return {"rule_version": out["rule_version"],
             "policy": {"tenant_id": doc.get("tenant_id"), "policy_id": doc.get("policy_id"),
                        "versions": res.versions, "head": res.head},

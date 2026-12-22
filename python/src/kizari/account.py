@@ -207,6 +207,28 @@ def push_inventory(creds: Credentials, inventory: dict) -> dict:
     return _request("POST", creds.url + "/v1/agents", creds.api_key, {"inventory": inventory}) or {}
 
 
+SYNC_BATCH = 1000
+
+
+def push_customers(creds: Credentials, rows: list[dict], *, dry_run: bool = False) -> dict:
+    """Send end customer rows (:mod:`kizari.customer_list`) to the hosted store, in batches.
+
+    Each batch is applied on its own, so a refused batch leaves the earlier ones applied; the
+    totals say what was done. A dry run writes nothing."""
+    total = {"created": 0, "updated": 0, "unchanged": 0, "refused": [], "kept": [], "not_linked": [], "batches": 0}
+    for i in range(0, len(rows), SYNC_BATCH):
+        out = _request("POST", creds.url + "/v1/customers", creds.api_key,
+                       {"customers": rows[i:i + SYNC_BATCH], "dry_run": dry_run, "source": "csv"}) or {}
+        for k in ("created", "updated", "unchanged"):
+            total[k] += int(out.get(k, 0))
+        total["refused"] += out.get("refused", [])
+        total["kept"] += out.get("kept", [])
+        total["not_linked"] += out.get("not_linked", [])
+        total["batches"] += 1
+        total["cap"], total["listed"] = out.get("cap"), out.get("listed")
+    return total
+
+
 def read_key_interactively(stdin: bool) -> str:
     if stdin:
         key = sys.stdin.readline().strip()

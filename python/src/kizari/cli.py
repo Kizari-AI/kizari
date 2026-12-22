@@ -238,8 +238,8 @@ def _sealed_inputs(args: argparse.Namespace, runs: list) -> tuple[list, list, li
     runs and exhibits inside the bundle, so the sealed finding can be recomputed from the bundle alone."""
     from .bundle import read_manifest, verify_bundle
     from .events import event_hash
-    from .sealed import (EXHIBIT_KIND_POLICY, KIND_AUTHORITY, KIND_POLICY, KIND_RECONCILE, Exhibit, FindingSpec,
-                         check_id)
+    from .sealed import (EXHIBIT_KIND_GRANT, EXHIBIT_KIND_POLICY, KIND_AUTHORITY, KIND_GRANT, KIND_POLICY,
+                         KIND_RECONCILE, Exhibit, FindingSpec, check_id)
 
     by_run = {r.events[0]["run_id"]: r for r in runs}
     exhibits: list[Exhibit] = []
@@ -320,6 +320,25 @@ def _sealed_inputs(args: argparse.Namespace, runs: list) -> tuple[list, list, li
         exhibits.append(Exhibit(xid, raw, kind=EXHIBIT_KIND_POLICY, description=Path(doc["history"]).name))
         findings.append(FindingSpec(check_id(doc.get("finding_id") or cp.stem, "finding id"), KIND_POLICY,
                                     {"run_id": rid, "event_seq": doc["event_seq"], "exhibit": xid}))
+    grant_files = getattr(args, "grants", None) or []
+    if grant_files:
+        from .canonical import sha256_hex
+
+        ids = []
+        for g in grant_files:
+            raw = Path(g).read_bytes()
+            xid = "grant-history." + sha256_hex(raw).split(":", 1)[1][:16]
+            if xid not in ids:  # the same file given twice is one exhibit
+                exhibits.append(Exhibit(xid, raw, kind=EXHIBIT_KIND_GRANT, description=Path(g).name))
+                ids.append(xid)
+        # One finding per bundled run whose calls cite a grant. Limits are counted over that run only;
+        # a store that counted uses in other runs gives them as prior_uses (the hosted Workbench does).
+        citing = sorted(rid for rid, r in by_run.items() if any(e.get("type") == "authority.use" for e in r.events))
+        if not citing:
+            raise ValueError("--grants: no bundled run has a call that cites a grant (authority.use)")
+        for rid in citing:
+            findings.append(FindingSpec(check_id(f"grants.{rid}", "grant finding id"), KIND_GRANT,
+                                        {"run_id": rid, "exhibits": list(ids)}))
     prior = []
     for p in args.prior or []:
         res = verify_bundle(p)
@@ -1026,14 +1045,97 @@ def _cmd_policy_push(args) -> int:
     return 0
 
 
+def _cmd_policy_month(args) -> int:
+    from .policy_month import MonthError, check_record
+
+    try:
+        doc = json.loads(Path(args.record).read_text())
+        histories = [json.loads(Path(h).read_text()) for h in args.history or []]
+        res = check_record(doc, histories=histories, roots=_tsa_roots(args))
+    except (OSError, ValueError) as e:
+        print(f"policy month: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res.to_json(), indent=2))
+        return 0 if res.ok else 1
+    for pr in res.problems:
+        print(f"{pr['policy'] or 'record'}: {pr['problem']}: {pr['detail']}")
+    if not res.ok:
+        return 1
+    print(f"OK: record for {res.month}, {res.policies} polic{'y' if res.policies == 1 else 'ies'}, matches its hash")
+    print(f"hash {res.record_hash}")
+    if res.timestamp:
+        who = ", ".join(s["name"] for s in res.timestamp["signers"])
+        print(f"timestamped by {res.timestamp['existed_by']} ({who}; anchor {res.timestamp['anchor_id']})")
+    else:
+        print("not timestamped: the file carries no anchor")
+    if res.rechecked:
+        print(f"worked out again from the histories: {', '.join(res.rechecked)}")
+    if res.not_rechecked:
+        print(f"no history given, not worked out again: {', '.join(res.not_rechecked)}")
+    print("acknowledgements and flag counts are as the record keeper stated them")
+    return 0
+
+
+def _cmd_policy_prompt(args) -> int:
+    from .canonical import sha256_hex
+    from .policy_prompt import ReviewError, check_review, system_prompt
+
+    try:
+        doc = json.loads(Path(args.review).read_bytes())
+        history = json.loads(Path(args.history).read_bytes()) if args.history else None
+        prompt, payload_hash = None, None
+        if args.prompt:
+            prompt = Path(args.prompt).read_bytes().decode("utf-8")
+        elif args.payload:
+            raw = Path(args.payload).read_bytes()
+            payload_hash = sha256_hex(raw)
+            prompt = system_prompt(json.loads(raw))
+            if prompt is None:
+                raise ReviewError(f"{args.payload} does not state a system prompt")
+        res = check_review(doc, history=history, prompt=prompt)
+        if payload_hash and res.review_hash and payload_hash != doc["prompt"]["source"]["payload_hash"]:
+            res.ok = False
+            res.problems.append({"problem": "payload_mismatch",
+                                 "detail": "the payload given is not the recorded one the review names"})
+    except (OSError, ValueError) as e:
+        print(f"policy prompt: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res.to_json(), indent=2))
+        return 0 if res.ok else 1
+    for pr in res.problems:
+        print(f"{pr['problem']}: {pr['detail']}")
+    if not res.ok:
+        return 1
+    print(f"OK: assisted review of {doc['policy']['policy_id']} version {doc['policy']['version']}, matches its hash")
+    print(f"hash {res.review_hash}")
+    print("points: " + ", ".join(f"{n} {k}" for k, n in res.counts.items()))
+    if res.result_checked:
+        print("passages looked up again in the policy and the prompt: same result")
+    else:
+        missing = [w for w, done in (("--history", res.policy_checked), ("--prompt or --payload", res.prompt_checked))
+                   if not done]
+        print(f"passages not looked up again: give {' and '.join(missing)}")
+    print("assisted: a language model proposed these points; its judgement is not verified")
+    print("the review keeps the model's whole answer, which can repeat any part of the prompt: share it as you would the prompt")
+    return 0
+
+
 def _cmd_policy_check(args) -> int:
     from .canonical import sha256_hex
     from .harm import decode_payloads
-    from .policy import PolicyError, check_run
+    from .policy import PolicyError, check_run, group_histories
 
     out, flagged, incomplete = [], False, False
     try:
         doc = json.loads(Path(args.history).read_text())
+        group_docs = [json.loads(Path(g).read_text()) for g in args.group or []]
+        groups = group_histories(group_docs)
+        unusable = sorted({str(d.get("slug")) for d in group_docs} - set(groups))
+        if unusable:
+            print(f"policy check: group(s) {', '.join(map(str, unusable))} do not match their hashes and were"
+                  " not used", file=sys.stderr)
         for r in args.runs:
             d = Path(r)
             ev_file = d / "events.jsonl" if d.is_dir() else d
@@ -1054,7 +1156,7 @@ def _cmd_policy_check(args) -> int:
                     good[h] = raw
                 else:
                     altered.append(e["seq"])
-            res = check_run(doc, events, decode_payloads(good), head=args.head)
+            res = check_run(doc, events, decode_payloads(good), head=args.head, groups=groups)
             out.append({"run": r, **res, "altered_payloads": altered})
     except (OSError, ValueError) as e:
         print(f"policy check: {e}", file=sys.stderr)
@@ -1065,8 +1167,9 @@ def _cmd_policy_check(args) -> int:
         if args.json:
             continue
         for f in res["flags"]:
+            via = "".join(f", agent in group {g['group']} version {g['version']}" for g in f.get("groups", []))
             print(f"{res['run']}: event {f['event_seq']} ({f['event_type']}, {f['time']}) matches check"
-                  f" {f['check_id']} of version {f['version']} ({f['version_hash']})")
+                  f" {f['check_id']} of version {f['version']} ({f['version_hash']}){via}")
         for f in res["grant_flags"]:
             print(f"{res['run']}: event {f['event_seq']} ({f['event_type']}, {f['time']}) needs a grant under check"
                   f" {f['check_id']} of version {f['version']} ({f['version_hash']}) and cites none")
@@ -1085,6 +1188,10 @@ def _cmd_policy_check(args) -> int:
         if n:
             print(f"{res['run']}: {n} check(s) not made, the policy is for named agents and the run's first"
                   " event, which names the agent, cannot be read")
+        missing = sorted({g for u in res["unreadable"] if u["reason"] == "group" for g in u.get("groups", [])})
+        if missing:
+            print(f"{res['run']}: check(s) not made, the policy is for agent groups and the history of"
+                  f" {', '.join(missing)} was not given (--group) or does not match its hashes")
         if res["undated"]:
             print(f"{res['run']}: {len(res['undated'])} event(s) carry no usable time and were not checked")
     if args.json:
@@ -1379,6 +1486,48 @@ def _cmd_customers_key(args) -> int:
     return 0
 
 
+def _cmd_customers_sync(args) -> int:
+    """Read a CSV list of end customers and send it to the organisation, or preview it."""
+    from .customer_list import read_customer_csv
+
+    try:
+        salt = salt_bytes(None) if args.hash else None
+        if args.hash and salt is None:
+            print(f"--hash needs the salt in {SALT_ENV}, the same one your recorders use", file=sys.stderr)
+            return 2
+        rows = read_customer_csv(Path(args.file).read_text(encoding="utf-8-sig"), salt)
+    except (CustomerError, OSError, UnicodeDecodeError) as e:
+        print(f"customers sync: {e}", file=sys.stderr)
+        return 2
+    from .account import AccountError, push_customers
+
+    creds = _creds_or_fail()
+    if creds is None:
+        return 1
+    try:
+        out = push_customers(creds, rows, dry_run=args.dry_run)
+    except AccountError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(out))
+    else:
+        would = "would " if args.dry_run else ""
+        print(f"{len(rows)} rows: {would}add {out['created']}, {would}change {out['updated']},"
+              f" {out['unchanged']} unchanged, {len(out['refused'])} refused")
+        for r in out["refused"][:20]:
+            print(f"  refused {r['id']}: {r['reason']}")
+        for n in out.get("not_linked", [])[:20]:
+            print(f"  listed {n['id']} without its account {n['account']}: {n['reason']}")
+        for k in out["kept"][:20]:
+            print(f"  kept the recorded {k['field']} of {k['id']}: {k['kept']}")
+        if out.get("cap") is not None:
+            print(f"{out['listed']} of {out['cap']} end customers on your plan")
+        if args.dry_run:
+            print("nothing was changed (dry run)")
+    return 1 if out["refused"] else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["replay"]:
@@ -1441,6 +1590,9 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--policy", action="append", metavar="CITATION",
                    help="seal which version of a policy was in force at an event: a JSON file with history (path"
                         " of an exported policy history), run_id, event_seq and optionally finding_id (format 0.2)")
+    b.add_argument("--grants", action="append", metavar="HISTORY",
+                   help="seal a check of every bundled run's calls against the standing grants they cite, with this"
+                        " exported grant history as an exhibit (repeatable; rule authority/0.2, format 0.2)")
     b.add_argument("--exhibit", action="append", metavar="ID=PATH",
                    help="seal another file as an exhibit, byte for byte (format 0.2)")
     b.add_argument("--prior", action="append", metavar="BUNDLE",
@@ -1551,8 +1703,27 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("history", help="policy history JSON, as exported from the Workbench")
     pc.add_argument("runs", nargs="+", help="run directories (events.jsonl and blobs)")
     pc.add_argument("--head", help="hash of the latest version as recorded elsewhere")
+    pc.add_argument("--group", action="append", help="agent group history JSON, as exported from the Workbench;"
+                                                     " needed when a policy's scope names groups (repeat for each)")
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=_cmd_policy_check)
+    pm = posub.add_parser("month", help="check a monthly policy record (hash, timestamp, and against policy"
+                                         " histories); exit 1 if anything does not match")
+    pm.add_argument("record", help="monthly record JSON (kizari-policy-month/1), as downloaded from the Workbench")
+    pm.add_argument("--history", action="append", metavar="FILE",
+                    help="an exported policy history; its entry in the record is worked out again (repeatable)")
+    pm.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
+    pm.add_argument("--json", action="store_true")
+    pm.set_defaults(func=_cmd_policy_month)
+    pr = posub.add_parser("prompt", help="check an assisted review of a policy against an agent's prompt (hash, and"
+                                          " the quoted passages); no model is called; exit 1 if anything does not match")
+    pr.add_argument("review", help="review JSON (kizari-policy-prompt/1)")
+    pr.add_argument("--history", metavar="FILE", help="the policy's exported history")
+    prs = pr.add_mutually_exclusive_group()
+    prs.add_argument("--prompt", metavar="FILE", help="the system prompt that was reviewed, as a text file")
+    prs.add_argument("--payload", metavar="FILE", help="the recorded payload the prompt was read from, as stored")
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(func=_cmd_policy_prompt)
     pp = posub.add_parser("push", help="send policy files (kizari-policy JSON) from a repository to the hosted"
                                        " registry with a policy key; each changed file becomes a new version")
     pp.add_argument("paths", nargs="+", help="policy files, or directories searched for *.json")
@@ -1610,12 +1781,21 @@ def main(argv: list[str] | None = None) -> int:
     av.add_argument("--key", action="append", help="trusted public key, ed25519:<base64url>")
     av.add_argument("--json", action="store_true")
     av.set_defaults(func=_cmd_agents_verify)
-    cu = sub.add_parser("customers", help="end customer labels: print the key an id is recorded under")
+    cu = sub.add_parser("customers", help="end customers: print the key an id is recorded under, or sync your list")
     cusub = cu.add_subparsers(dest="customers_cmd", required=True)
     ck = cusub.add_parser("key", help=f"print the key each id is recorded under with the salt in {SALT_ENV}"
                                       " (to search the Workbench for a hashed end customer); offline")
     ck.add_argument("ids", nargs="+", help="the end customer ids, as your own system writes them")
     ck.set_defaults(func=_cmd_customers_key)
+    cs = cusub.add_parser("sync", help="send your list of end customers (names, references, segments) from a CSV file"
+                                       " to your Kizari organisation; needs kizari login")
+    cs.add_argument("file", help="CSV with an id column and any of account, kind, name, external_ref, segment,"
+                                 " attr:<name>")
+    cs.add_argument("--hash", action="store_true",
+                    help=f"replace each id and account with its key under the salt in {SALT_ENV}, as the recorder does")
+    cs.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
+    cs.add_argument("--json", action="store_true")
+    cs.set_defaults(func=_cmd_customers_sync)
     k = sub.add_parser("keygen", help="write a raw Ed25519 seed for local testing")
     k.add_argument("out")
     k.set_defaults(func=_cmd_keygen)

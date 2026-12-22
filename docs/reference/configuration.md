@@ -44,8 +44,8 @@ The packages collect no usage data.
 
 | Thing | Version |
 | --- | --- |
-| `kizari` (PyPI) | 0.3.0, Python 3.10 to 3.13 |
-| `@kizari/recorder` (npm) | 0.3.0, Node 20 or later |
+| `kizari` (PyPI) | 0.4.0, Python 3.10 to 3.13 |
+| `@kizari/recorder` (npm) | 0.4.0, Node 20 or later |
 | Event schema | 0.1 |
 | Evidence bundle | 0.1, and 0.2 when findings or exhibits are sealed |
 | Anchor | `kizari-anchor/0.1` |

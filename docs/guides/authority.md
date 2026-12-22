@@ -84,6 +84,24 @@ Things to know:
 - The currency of a grant's limits cannot change between versions; to change it, revoke the grant and issue a new one. Spending is kept per currency and never added across currencies.
 - When a use states both `amount` and `amount_minor`, they must agree. Two different amounts are conflicting evidence: the call is `unknown`, whatever the grant's limits, and later checks of a total are `unknown` too. A missing amount makes later checks `unknown` only where a total limit applies.
 
+### Sealing grant checks in a bundle
+
+```
+kizari bundle runs/refund-b2210 --key "$(cat agent.pub)" \
+    --grants grants/g_refunds_q1.json --out case.zip
+kizari verify case.zip --key "$(cat agent.pub)"
+```
+
+Each `--grants` file is sealed byte for byte as an exhibit, and every bundled run with a call that cites a grant gets a finding of kind `grant`. The verifier checks each history again and recomputes the calls with rule `authority/0.2`, so a reviewer can repeat the check from the bundle alone. The finding keeps the terms of every version it used (issuer, grantee, tools, objects, limits, valid period, state and hash), and the report lists them under "Authority on record" with a verdict for each call.
+
+Things to know:
+
+- A finding checks one run. Totals and use counts include only that run, unless the finding's input lists earlier uses (`prior_uses`); the result says which, and earlier uses are labelled as stated by whoever counted them, since the bundle does not hold the runs they came from.
+- A history that does not check out is refused rather than sealed, and so are two histories for the same grant.
+- Anchors inside a history are not checked by the finding (`anchors: not_checked`). Check them with `kizari grant verify`.
+- No issuer key is used, because a key carried in the bundle would vouch for itself. The issuer is the one the history names; the finding records `issuer_verified: false` for every version, and whether a signature is present (`issuer_signature`). A version whose issuer is known by a key (`identity: key`) leaves the calls relying on it `unknown`, as `kizari grant check` does without `--issuer-key`. Check the signatures with `kizari grant verify --issuer-key` on the exhibit file. A sound hash chain shows each version links to the one before; it does not show who issued them.
+- A finding does not show that no other authority existed outside the record.
+
 ### Grants kept in hosted Kizari
 
 On hosted Kizari, owners and admins can keep their organisation's grants in the store, so the record of authority does not depend on the agent's own copy. Each version is built with the same `kizari.grant` functions and checked the same way:
@@ -121,6 +139,17 @@ kizari grant check runs/*/ --grants g_refunds_q1.json --require issue_refund
 ```
 
 `grant verify` prints the time by which an anchor shows each version to have existed, and exits 1 if an anchor does not verify or does not match the history. A time is carried to an earlier version only through intact links: an edited version gets none. With `--json`, each history's `ok` is the whole result and `chain_ok` the chain alone. An anchor shows when a version existed. It does not show that the issuer had the authority it passed on.
+
+### Grant checks on hosted cases
+
+On a case's Findings tab, owners, admins and investigators can check a run of the case against the organisation's grants ("Check against your grants", or `POST /v1/app/cases/{id}/findings` with kind `grant` and input `{"run_id": ...}`). Ingest reads the history of every grant the run cites, and of the grants they were delegated from, from the store, never from the request, and keeps each with the case as an exhibit of kind `grant-history`, with its anchor files. The uses of those grants counted in other runs (the same uses the flags count) go into the finding's input, so limits include them and the result says they were stated by the store. The finding and the histories are sealed into the case's evidence bundle exactly as `kizari bundle --grants` seals them, and the report draft lists the grants and each call's verdict under "Authority on record".
+
+Things to know:
+
+- A run whose calls cite no grant, or whose grants are none of them in the store, is refused: there is nothing to check. A grant the agent recorded in the run and the store does not hold is checked against the run's copy, labelled as the agent's own record.
+- The histories are kept as they stand when the check is made. A later amendment or revocation is a new history: check again to use it. The finding is shown as stale once its run grows.
+- Only uses recorded no later than the run's last event are added, since later ones cannot bear on its calls. At most 10000 of those fit in one finding; past that the check is refused.
+- The histories are kept as exhibits named by their bytes (`grant-history.<hash>`); the grant id is in the history and its description.
 
 ### Flags on arriving runs
 

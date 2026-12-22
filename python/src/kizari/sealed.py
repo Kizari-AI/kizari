@@ -32,10 +32,12 @@ from .canonical import canonical_bytes, sha256_hex
 KIND_RECONCILE = "reconcile"
 KIND_AUTHORITY = "authority"
 KIND_POLICY = "policy"
-KINDS = (KIND_RECONCILE, KIND_AUTHORITY, KIND_POLICY)
+KIND_GRANT = "grant"      # calls of a run checked against standing grants of authority (rule authority/0.2)
+KINDS = (KIND_RECONCILE, KIND_AUTHORITY, KIND_POLICY, KIND_GRANT)
 
 EXHIBIT_KIND_EXPORT = "export"
 EXHIBIT_KIND_POLICY = "policy-history"   # an exported policy history (kizari.policy), cited by a policy finding
+EXHIBIT_KIND_GRANT = "grant-history"     # an exported grant history (kizari.grant), cited by a grant finding
 EXHIBIT_KIND_VENDOR_LOG = "vendor-log"  # a model vendor's compliance API answers (kizari.vendorlog); not cited by findings yet
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
@@ -134,6 +136,8 @@ def compute(spec: FindingSpec, runs: Mapping[str, RunView], exhibits: Mapping[st
         return _authority(spec, inp, run_id, run)
     if spec.kind == KIND_POLICY:
         return _policy(spec, inp, run_id, run, exhibits)
+    if spec.kind == KIND_GRANT:
+        return _grants(spec, inp, run_id, run, exhibits)
     raise SealError(f"finding {spec.finding_id}: unknown kind {spec.kind!r}")
 
 
@@ -274,6 +278,107 @@ def _policy(spec: FindingSpec, inp: Mapping[str, Any], run_id: str, run: RunView
                          "head": res.head},
               "status": status, "version": version, "anchors": "not_checked"}
     return Computed(KIND_POLICY, CITATION_RULE_VERSION, run_id, status, [xid], _plain(result))
+
+
+MAX_PRIOR_USES = 10000
+
+
+def _grant_terms(v: Any) -> dict[str, Any]:
+    """One grant version's terms, as the report states them: who gave it to whom, for what, until when."""
+    from .grant import utc_text
+
+    lim = v.limits
+    # No issuer key is trusted inside a sealed finding (a key in the bundle would vouch for itself), so the
+    # issuer is what the exhibit names. A signature present is recorded as present and not checked.
+    sig = v.doc.get("sig") if isinstance(v.doc, Mapping) else None
+    return {"version": v.version, "hash": v.hash, "state": v.state, "written_at": utc_text(v.written_at),
+            "issuer": dict(v.issuer), "issuer_verified": False,
+            "issuer_signature": "present_not_checked" if sig else "none",
+            "grantee": {"agent": v.grantee_agent, "org": v.grantee_org},
+            "delegated_from": v.delegated_from, "tools": list(v.tools), "objects": list(v.objects),
+            "limits": {"currency": lim.currency, "per_use_minor": lim.per_use_minor, "total_minor": lim.total_minor,
+                       "max_uses": lim.max_uses, "payees": list(lim.payees)},
+            "valid_from": utc_text(v.valid_from), "expires_at": utc_text(v.expires_at) if v.expires_at else None}
+
+
+def _grants(spec: FindingSpec, inp: Mapping[str, Any], run_id: str, run: RunView,
+            exhibits: Mapping[str, bytes]) -> Computed:
+    """Each tool call of a run checked against the standing grant it cites (rule ``authority/0.2``).
+
+    The grants' histories are exhibits of the bundle, so the reviewer holds the issuer's own record and
+    recomputes every hash chain and every verdict. ``prior_uses`` (optional) are uses of the same grants in
+    runs that are not in the bundle, as the store that counted them states them: without them a total or
+    count limit is counted over this run only, and the result says which. The histories' outside
+    timestamps are not checked here (``kizari grant verify`` on the exhibit file checks them).
+
+    No issuer key is used: the issuer is the one the exhibit names, never independently verified here. A
+    version whose issuer identity rests on a key (``identity: key``) therefore leaves the calls relying on it
+    ``unknown`` (``*_signature_*``), as ``kizari grant check`` does without ``--issuer-key``. Check the
+    signatures with ``kizari grant verify --issuer-key`` on the exhibit file.
+    """
+    from .authority import GRANT_RULE_VERSION, AuthorityError, check_grants
+    from .grant import GrantError, check_history, load_versions
+    from .outcomes.case import export_json_problem, strict_json
+
+    fid = spec.finding_id
+    extra = sorted(set(inp) - {"run_id", "exhibits", "prior_uses"})
+    if extra:
+        raise SealError(f"finding {fid}: unexpected input fields {extra}")
+    ids = inp.get("exhibits")
+    if not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids):
+        raise SealError(f"finding {fid}: exhibits must list the grant histories it reads")
+    if len(set(ids)) != len(ids):
+        raise SealError(f"finding {fid}: an exhibit is listed twice")
+    prior = inp.get("prior_uses", [])
+    if not isinstance(prior, list) or len(prior) > MAX_PRIOR_USES or not all(isinstance(u, Mapping) for u in prior):
+        raise SealError(f"finding {fid}: prior_uses must be a list of at most {MAX_PRIOR_USES} uses")
+    if any(u.get("run_id") == run_id for u in prior):
+        raise SealError(f"finding {fid}: prior_uses must not include uses of run {run_id} itself")
+    if run.evidence == "unverified":
+        raise SealError(f"finding {fid}: run {run_id} does not verify; grants not checked")
+    # Like the in-run authority check: a withheld payload could hold a call or the grant it cites.
+    absent = sum(1 for e in run.events if e.get("payload_hash") not in run.blobs)
+    if absent:
+        raise SealError(f"finding {fid}: {absent} payload(s) of run {run_id} are withheld or missing;"
+                        " a grant check needs every payload of the run")
+    histories, terms = [], {}
+    for xid in ids:
+        if xid not in exhibits:
+            raise SealError(f"finding {fid}: the grant history {xid!r} is not an exhibit of this bundle")
+        problem = export_json_problem(exhibits[xid])
+        if problem:
+            raise AmbiguousError(f"finding {fid}: exhibit {xid} cannot be read one way: {problem}")
+        doc = strict_json(exhibits[xid])
+        try:
+            if not isinstance(doc, Mapping):
+                raise GrantError("not a grant history")
+            chain = {k: v for k, v in doc.items() if k != "anchors"}
+            h = check_history(load_versions(chain))
+        except GrantError as e:
+            raise SealError(f"finding {fid}: exhibit {xid}: {e}") from None
+        if not h.ok:
+            raise SealError(f"finding {fid}: the grant history in exhibit {xid} does not check out: {h.problems[0]}")
+        if h.grant_id in terms:
+            raise SealError(f"finding {fid}: two exhibits hold grant {h.grant_id}")
+        terms[h.grant_id] = {"exhibit": xid, "tenant_id": doc.get("tenant_id"),
+                             "versions": [_grant_terms(v) for v in h.versions]}
+        histories.append(chain)
+    try:
+        rep = check_grants([(list(run.events), run.blobs)], histories, prior_uses=prior)
+    except (AuthorityError, KeyError, TypeError, ValueError) as e:
+        raise SealError(f"finding {fid}: {e}") from None
+    out = rep.as_dict()
+    for g in out["grants"]:
+        if g.get("grant_id") in terms:
+            g["terms"] = terms[g["grant_id"]]
+    result = _plain({"run_id": run_id, "evidence": run.evidence, **out, "exhibits": list(ids),
+                     "prior_uses": {"count": len(prior), "source": "stated by the store that counted them"
+                                    if prior else None},
+                     "limits_counted_over": "this run and the prior uses given" if prior else "this run only",
+                     "anchors": "not_checked",
+                     "issuer_identity": "as named in the exhibits; no issuer key or signature was checked"})
+    return Computed(KIND_GRANT, GRANT_RULE_VERSION, run_id, worst_authority_status(result["checks"]), list(ids),
+                    result)
 
 
 def _plain(obj: Any) -> Any:

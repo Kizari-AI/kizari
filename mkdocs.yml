@@ -4,7 +4,7 @@ site_url: https://docs.kizari.us/
 repo_url: https://github.com/Kizari-AI/kizari
 repo_name: Kizari-AI/kizari
 edit_uri: edit/main/docs/
-copyright: Copyright 2026 Mizuki Labs, Inc. Code and docs are licensed under Apache 2.0.
+copyright: Copyright 2026 National Meridian LLC. Code and docs are licensed under Apache 2.0.
 strict: true
 
 theme:

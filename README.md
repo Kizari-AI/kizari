@@ -60,5 +60,5 @@ described in [SECURITY.md](SECURITY.md), not in public issues.
 ## Licence
 
 Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026
-Mizuki Labs, Inc. The Kizari name and logo are trademarks of Mizuki Labs,
-Inc. and are not licensed under Apache 2.0.
+National Meridian LLC. The Kizari name and logo are trademarks of National Meridian
+LLC and are not licensed under Apache 2.0.

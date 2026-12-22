@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-authors = [{ name = "Mizuki Labs, Inc." }]
+authors = [{ name = "National Meridian LLC" }]
 keywords = ["ai-agents", "audit", "tamper-evident", "hash-chain", "ed25519", "rfc3161", "evidence"]
 dependencies = ["cryptography>=42", "rfc3161-client>=1.0.6"]
 classifiers = [

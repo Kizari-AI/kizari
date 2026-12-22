@@ -1,6 +1,6 @@
 # kizari
 
-Tamper-evident records of AI agent runs: the event format, the recorder, the hash chain, the offline verifier, evidence bundles, trace importers, and the open checks for authority and reconciliation findings. Licensed under Apache 2.0 by Mizuki Labs, Inc.
+Tamper-evident records of AI agent runs: the event format, the recorder, the hash chain, the offline verifier, evidence bundles, trace importers, and the open checks for authority and reconciliation findings. Licensed under Apache 2.0 by National Meridian LLC.
 
 Status: 0.2.0, alpha. Formats are versioned (event schema 0.1, bundle formats 0.1 and 0.2, `kizari-anchor/0.1`, `kizari.finding/0.1`); see `CHANGELOG.md` for what changes between releases.
 

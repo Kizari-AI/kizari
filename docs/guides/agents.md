@@ -67,6 +67,42 @@ All three are optional and go on the run.start event only when given, so a run w
 
 The recorder logs one warning when an `agent_id` ends in what looks like a session or customer part (a UUID, 8 or more hex characters with a digit, or 6 or more digits). It never changes the id. The Workbench lists the environments an agent ran in and how many instances ran under its name.
 
+## Groups
+
+A group collects the agents that do the same job, so you can read them together and, later, point a policy at the job instead of at each id. Owners and admins create groups on the Agents page under Groups. The short name `new` is kept for the Workbench, and creating a group never changes one that already has its short name, even a retired one. Each save keeps a new version; the history lists who changed what and when, and a retired group keeps its history.
+
+An agent belongs to a group when any of these is true, and never when it is listed under "Never these agents":
+
+- its id is listed under Agents;
+- its id matches one of the id patterns, where `*` stands for any characters (`acme-*-refund-*`);
+- its recorder sent one of the group's labels in `groups=`. The group's short name always counts as a label, so `groups=["refunds"]` joins the group with the short name `refunds`.
+
+"Only in these environments" narrows every rule above to runs whose recorder said one of those environments. An agent can be in several groups.
+
+The Groups page shows, for each group, the agents in it with the reason each one joined, runs in the last 7 days and flags in the last 30. It also lists agents in no group, labels that recorders send but no group uses yet, and suggested groups built from ids that share a name once session parts and environment words are taken out. A suggestion is only a starting point: it opens the new group form filled in, and nothing changes until you save.
+
+Membership is worked out from the current version of each group every time the page is read, and applied to every stored run, so a run from before a change counts if it fits the rules now. It does not change any run, and the recorder labels a run carries stay what the recorder sent.
+
+A policy can cover a group instead of a list of agents: see [Policies for a group](policies.md#policies-for-a-group).
+
+### Flags and alerts by group
+
+Each new flag keeps the groups its agent was in when the flagged event was recorded, each held against the group version in force at that time, whatever the policy's scope. A later change to a group does not change the groups a flag kept. A flag recorded before an organisation had groups, or before this was switched on, says nothing about groups: that is unknown, not "in no group".
+
+Monitoring can list only the flags of one group (the Group box above the flags, or "See the flags of this group" on the group's page). It lists the flags whose agent was in the group, and the flags of a policy that applied through it. The counts at the top still cover every flag.
+
+On the Growth and Enterprise plans a Slack channel or webhook can be limited to groups when it is added, for example the Refunds flags to `#refunds-oncall`. Such a destination gets the new flags of those groups only, with the group names, and nothing when none of the new flags are theirs. Record health notices are not about a group, so they go only to destinations without groups. Email summaries are unchanged. See [Slack and webhook alerts](../hosted/workbench.md#slack-and-webhook-alerts).
+
+The group document is open, so it can be checked without the Workbench:
+
+```json
+{"format": "kizari-group/1", "name": "Refunds",
+ "match": {"agents": ["refund-bot"], "patterns": ["acme-*-refund-*"], "labels": ["refunds"], "environments": ["production"]},
+ "exclude": {"agents": ["refund-bot-legacy"]}}
+```
+
+`kizari.groups` parses it (`parse_group`), hashes it (`group_hash`) and answers whether an agent is a member (`matches`).
+
 ## Signing
 
 An inventory is signed with the key the agent's runs are signed with. A hosted organisation accepts a signed inventory only when that key is registered there and not revoked, the same rule as for events. An organisation that requires signed events also requires signed inventories. Where unsigned ones are accepted they are shown as unsigned, and an unsigned inventory never changes what a signed one declared.
