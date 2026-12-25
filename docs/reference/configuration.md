@@ -47,8 +47,8 @@ These pages describe the package versions below. [PyPI](https://pypi.org/project
 
 | Thing | Version |
 | --- | --- |
-| `kizari` (PyPI) | 0.5.0, Python 3.10 to 3.13 |
-| `@kizari/recorder` (npm) | 0.5.0, Node 20 or later |
+| `kizari` (PyPI) | 0.6.0, Python 3.10 to 3.13 |
+| `@kizari/recorder` (npm) | 0.6.0, Node 20 or later |
 | Event schema | 0.1 |
 | Evidence bundle | 0.1, and 0.2 when findings or exhibits are sealed |
 | Anchor | `kizari-anchor/0.1` |
@@ -57,6 +57,7 @@ These pages describe the package versions below. [PyPI](https://pypi.org/project
 | Monthly policy record | `kizari-policy-month/1` |
 | Assisted policy and prompt review | `kizari-policy-prompt/1` |
 | Grant of authority | `kizari-grant/1`; exported as `kizari-grant-history/1` |
+| Investigation report | `kizari-report` 0.1, and 0.2 when it names its audience; second review `kizari-report-review/0.1` |
 | Agent inventory | `kizari-agent-inventory/1` |
 | Agent group | `kizari-group/1` |
 | Activity record of an end customer | `kizari-customer-activity/1` |
@@ -71,6 +72,7 @@ What needs which release of `kizari`:
 | 0.3.0 | End customer labels, `environment`, `instance` and `groups` on runs, grants of authority, checks that need a grant (`kizari-policy/2`), `kizari policy push`, `kizari aws`, `kizari vendor-log` |
 | 0.4.0 | Policies for groups and environments, `kizari customers sync`, `kizari policy month`, `kizari policy prompt`, `kizari bundle --grants` |
 | 0.5.0 | Policies for end customers and segments, `kizari policy check --customer`, `kizari customers verify`, `kizari groups push` |
+| 0.6.0 | Reports that name their audience (report format 0.2), `kizari verify-report --review`, `kizari policy month --signer-key` |
 
 In TypeScript, end customer labels and `environment`, `instance` and `groups` need `@kizari/recorder` 0.3.0 or later.
 

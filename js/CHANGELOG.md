@@ -1,5 +1,9 @@
 # Changelog: @kizari/recorder (TypeScript)
 
+## 0.6.0 (2026-12-25)
+
+- No changes to the recorder. The version moves with the Python package, which adds second reviews of reports and signature checks on monthly policy records in 0.6.0.
+
 ## 0.5.0 (2026-12-22)
 
 - No changes to the recorder. The version moves with the Python package, which adds policies for end customers, activity records of an end customer and `kizari groups push` in 0.5.0.

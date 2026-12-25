@@ -7,7 +7,9 @@ import pytest
 from kizari import LocalSigner
 from kizari.bundle import BundleRun, KeyInfo, write_bundle
 from kizari.cli import main as cli_main
-from kizari.report import decimals_as_text, find_floats, report_hash, sign_report, verify_report
+from kizari.canonical import canonical_bytes
+from kizari.report import (AUDIENCES, REVIEW_CHECKS, attestation_bytes, decimals_as_text, find_floats, report_hash,
+                           review_bytes, same_person, sign_report, sign_review, verify_report)
 from kizari_runs import build_run
 
 PDF = b"%PDF-1.4 demo report\n"
@@ -183,9 +185,10 @@ def test_sign_without_builder_says_so(monkeypatch, capsys):
     import sys
 
     monkeypatch.setitem(sys.modules, "kizari_report.cli", None)
-    assert cli_main(["sign", "x"]) == 2
-    err = capsys.readouterr().err
-    assert "kizari-report" in err and "not included in the open source package" in err
+    for command in ("sign", "review"):
+        assert cli_main([command, "x"]) == 2
+        err = capsys.readouterr().err
+        assert "kizari-report" in err and "not included in the open source package" in err
 
 
 def test_closed_commands_are_not_listed_without_their_packages(monkeypatch, capsys):
@@ -198,6 +201,254 @@ def test_closed_commands_are_not_listed_without_their_packages(monkeypatch, caps
     out = capsys.readouterr().out
     assert "verify" in out and "{" in out
     listed = out[out.index("{") + 1:out.index("}")].split(",")
-    assert "sign" not in listed and "replay" not in listed
+    assert not {"sign", "review", "replay"} & set(listed)
     assert cli_main(["replay", "l0", "x"]) == 2
     assert "not included in the open source package" in capsys.readouterr().err
+
+
+# ---- audience and second review ----
+
+YES = {k: True for k in REVIEW_CHECKS}
+LATER = "2026-12-14T15:00:00Z"
+
+
+@pytest.fixture(scope="module")
+def reviewer():
+    return LocalSigner.from_seed(bytes(range(60, 92)))
+
+
+def _for(investigator, audience, version=1, name="Ana"):
+    h = "sha256:" + "1" * 64
+    return sign_report({**_report(h), "audience": audience}, pdf_bytes=PDF, bundle_hash=h, report_id="KR-1",
+                       version=version, issued_at="2026-12-14T12:00:00Z", issuer="Kizari", investigator=name,
+                       signer=investigator)
+
+
+def _review(doc, signer, **kw):
+    args = {"reviewer": "Ben Reviewer", "decision": "approve", "checks": YES, "conflicts": "none",
+            "reviewed_at": LATER, "signer": signer, **kw}
+    return sign_review(doc, **args)
+
+
+def _resign(review, signer, **changes):
+    """A review that a holder of the key could sign without using sign_review."""
+    r = {**review, **changes}
+    return {**r, "sig": signer.sign(review_bytes(r))}
+
+
+@pytest.mark.parametrize("audience", ["insurer", "dispute"])
+def test_outside_reports_need_an_approving_review(investigator, reviewer, audience):
+    doc = _for(investigator, audience)
+    keys = {"trusted_keys": [investigator.public_key], "reviewer_keys": [reviewer.public_key]}
+    alone = verify_report(doc, **keys)
+    assert alone.codes() == {"review_missing"} and alone.review_required and not alone.review_checked
+    res = verify_report(doc, pdf=PDF, review=_review(doc, reviewer), **keys)
+    assert res.ok and not res.issues, res.issues
+    assert (res.audience, res.review_decision, res.reviewer) == (audience, "approve", "Ben Reviewer")
+
+
+@pytest.mark.parametrize("audience", ["internal", "customer"])
+def test_other_audiences_need_no_review(investigator, audience):
+    res = verify_report(_for(investigator, audience), trusted_keys=[investigator.public_key])
+    assert res.ok and res.audience == audience and not res.review_required
+
+
+def test_a_report_from_before_audiences_verifies_as_before(bundle, investigator):
+    doc = _doc(investigator, bundle[1])
+    assert "audience" not in doc["attestation"]
+    res = verify_report(doc, trusted_keys=[investigator.public_key])
+    assert res.ok and res.audience is None and not res.review_required
+
+
+def test_the_audience_cannot_be_changed_or_dropped(investigator):
+    doc = _for(investigator, "insurer")
+    for where in ("report", "attestation"):
+        for value in ("customer", None):
+            bad = json.loads(json.dumps(doc))
+            if value is None:
+                del bad[where]["audience"]
+            else:
+                bad[where]["audience"] = value
+            codes = verify_report(bad).codes()
+            assert {"audience_mismatch" if value else "bad_audience", "review_missing"} <= codes
+            assert codes & {"report_hash_mismatch", "bad_signature"}
+    with pytest.raises(ValueError, match="audience"):
+        _for(investigator, "press")
+    for odd in ("press", None, 1, ["insurer"]):
+        bad = json.loads(json.dumps(doc))
+        bad["report"]["audience"] = bad["attestation"]["audience"] = odd
+        assert "bad_audience" in verify_report(bad).codes()
+
+
+def test_the_investigator_cannot_review_their_own_report(investigator, reviewer):
+    doc = _for(investigator, "insurer")
+    with pytest.raises(ValueError, match="another key"):
+        _review(doc, investigator)
+    with pytest.raises(ValueError, match="another person"):
+        _review(doc, reviewer, reviewer=" ANA ")
+    good = _review(doc, reviewer)
+    same_key = _resign(good, investigator, key_id=investigator.key_id,
+                       public_key=investigator.public_key.to_text())
+    assert "review_not_independent" in verify_report(doc, review=same_key).codes()
+    same_name = _resign(good, reviewer, reviewer="ana")
+    assert verify_report(doc, review=same_name, reviewer_keys=[reviewer.public_key]).codes() == {"review_not_independent"}
+
+
+def test_a_review_fits_one_signed_report_only(investigator, reviewer):
+    v1, v2 = _for(investigator, "insurer"), _for(investigator, "insurer", version=2)
+    assert verify_report(v2, review=_review(v1, reviewer), reviewer_keys=[reviewer.public_key]).codes() == {"review_mismatch"}
+    # The same content signed again under another investigator's name is another report.
+    renamed = _for(investigator, "insurer", name="Cy")
+    assert renamed["attestation"]["report_hash"] == v1["attestation"]["report_hash"]
+    assert verify_report(renamed, review=_review(v1, reviewer), reviewer_keys=[reviewer.public_key]).codes() == {"review_mismatch"}
+
+
+def test_changed_or_untrusted_reviews_fail(investigator, reviewer):
+    doc = _for(investigator, "dispute")
+    good = _review(doc, reviewer)
+    for change in ({"conflicts": "a tie"}, {"notes": "x"}, {"reviewed_at": "2026-12-15T00:00:00Z"},
+                   {"reviewer": "Someone Else"}, {"sig": "ed25519:AAAA"}, {"extra": 1}):
+        assert "bad_review_signature" in verify_report(doc, review={**good, **change}).codes(), change
+    codes = verify_report(doc, review=good, reviewer_keys=[investigator.public_key]).codes()
+    assert codes == {"unknown_reviewer_key"}
+    # A key known only from the review shows nobody who made it: not enough when a review is required.
+    res = verify_report(doc, review=good, trusted_keys=[investigator.public_key])
+    assert res.codes() == {"reviewer_key_not_given"} and res.review_decision == "approve"
+    assert verify_report(doc, review=good, reviewer_keys=[]).codes() == {"unknown_reviewer_key"}
+    assert verify_report(doc, review=good, reviewer_keys=[reviewer.public_key]).ok
+    swapped = _resign(good, reviewer, public_key=investigator.public_key.to_text())
+    assert verify_report(doc, review=swapped, reviewer_keys=[reviewer.public_key]).codes() == {"bad_review"}
+    # An ordinary report does not need the review, so there it stays a warning.
+    plain = _for(investigator, "customer")
+    res = verify_report(plain, review=_review(plain, reviewer))
+    assert res.ok and any(i.code == "reviewer_key_from_review" for i in res.issues)
+
+
+def test_a_returned_report_fails_with_the_reasons(investigator, reviewer):
+    doc = _for(investigator, "insurer")
+    checks = {**YES, "limits_stated": False}
+    with pytest.raises(ValueError, match="reasons"):
+        _review(doc, reviewer, decision="return", checks=checks)
+    res = verify_report(doc, review=_review(doc, reviewer, decision="return", checks=checks, notes="Name the gap."),
+                        reviewer_keys=[reviewer.public_key])
+    assert res.codes() == {"review_returned"} and any("Name the gap." in i.message for i in res.issues)
+    # A returned ordinary report does not pass as reviewed either.
+    plain = _for(investigator, "customer")
+    returned = _review(plain, reviewer, decision="return", notes="No.")
+    assert verify_report(plain, review=returned).codes() == {"review_returned"}
+
+
+def test_an_approval_needs_every_check(investigator, reviewer):
+    doc = _for(investigator, "insurer")
+    good = _review(doc, reviewer)
+    for checks in ({**YES, "findings_follow": False}, {k: True for k in list(YES)[1:]}, {**YES, "more": True},
+                   {**YES, "findings_follow": 1}):
+        with pytest.raises(ValueError):
+            _review(doc, reviewer, checks=checks)
+        assert verify_report(doc, review=_resign(good, reviewer, checks=checks)).codes() == {"bad_review"}
+    with pytest.raises(ValueError, match="conflicts"):
+        _review(doc, reviewer, conflicts=" ")
+
+
+def test_a_review_dated_before_the_report_is_a_warning(investigator, reviewer):
+    doc = _for(investigator, "insurer")
+    res = verify_report(doc, review=_review(doc, reviewer, reviewed_at="2026-12-13T00:00:00Z"),
+                        reviewer_keys=[reviewer.public_key])
+    assert res.ok and any(i.code == "review_before_signature" for i in res.issues)
+
+
+@pytest.mark.parametrize("review", [[], "no-such-file.json", {"format": "x"}, {"format": "kizari-report-review/0.1"}, 7])
+def test_garbage_reviews_never_raise(investigator, review):
+    assert "bad_review" in verify_report(_for(investigator, "insurer"), review=review).codes()
+
+
+@pytest.mark.parametrize("text", ["null", "false", "0", '""', "[]", "{}", "{nope"])
+def test_a_review_file_with_anything_else_in_it_is_not_an_approval(tmp_path, investigator, reviewer, capsys, text):
+    doc = _for(investigator, "insurer")
+    rj, rv = tmp_path / "report.json", tmp_path / "review.json"
+    rj.write_text(json.dumps(doc))
+    rv.write_text(text)
+    for path in (rv, tmp_path / "missing.json"):
+        assert verify_report(doc, review=path, reviewer_keys=[reviewer.public_key]).codes() == {"bad_review"}
+        assert cli_main(["verify-report", str(rj), "--review", str(path), "--reviewer-key",
+                         reviewer.public_key.to_text()]) == 1
+        assert "FAILED report" in capsys.readouterr().out
+
+
+def _released_0_5_0_accepts(doc, key):
+    """The checks of the released verifier that decide on a report.json, frozen here."""
+    att = doc["attestation"]
+    return (doc["format"] == "kizari-report" and doc["format_version"] == "0.1"
+            and att["format"] == "kizari-report-attestation/0.1" and report_hash(doc["report"]) == att["report_hash"]
+            and key.verify(b"kizari-report/0.1\n" + canonical_bytes({k: v for k, v in att.items() if k != "sig"}),
+                           att["sig"]))
+
+
+def test_released_verifiers_refuse_reports_that_name_an_audience(bundle, investigator):
+    assert _released_0_5_0_accepts(_doc(investigator, bundle[1]), investigator.public_key)
+    for audience in AUDIENCES:
+        doc = _for(investigator, audience)
+        assert not _released_0_5_0_accepts(doc, investigator.public_key)
+        # Relabelled as the old format, the signature no longer fits, for old and new verifiers alike.
+        old = json.loads(json.dumps(doc))
+        old["format_version"], old["attestation"]["format"] = "0.1", "kizari-report-attestation/0.1"
+        assert not _released_0_5_0_accepts(old, investigator.public_key)
+        assert {"bad_signature", "bad_audience"} <= verify_report(old).codes()
+
+
+def test_the_format_and_the_audience_go_together(bundle, investigator):
+    # Validly signed, but by something that does not follow the format.
+    def signed(doc):
+        att = doc["attestation"]
+        att["report_hash"] = report_hash(doc["report"])
+        att["sig"] = investigator.sign(attestation_bytes(att))
+        return doc
+
+    old = _doc(investigator, bundle[1])
+    old["report"]["audience"] = old["attestation"]["audience"] = "insurer"
+    assert verify_report(signed(old)).codes() == {"bad_audience", "review_missing"}
+    new = _for(investigator, "insurer")
+    del new["report"]["audience"], new["attestation"]["audience"]
+    assert verify_report(signed(new)).codes() == {"bad_audience"}
+    mixed = _for(investigator, "insurer")
+    mixed["format_version"] = "0.1"
+    assert verify_report(mixed).codes() == {"bad_attestation"}
+
+
+# The verification page is tested with the same pairs, so the two never disagree about a name.
+SAME_NAMES = [("Ana Weiß", "ANA WEISS"), ("Ana WEIẞ", "ana weiß"), ("José", "JOSE\u0301"), ("Ana\u00a0 Li", " ana li\ufeff"),
+              ("ΝΙΚΟΣ", "νικος"), ("Ａｎａ", "ana"), ("ﬁona", "FIONA"), ("Ana\x85Li", "ana\u2003li")]
+OTHER_NAMES = [("Ana", "Anna"), ("José", "Jose"), ("Ana Li", "AnaLi")]
+
+
+def test_names_are_compared_without_case_spacing_or_compatibility_forms(investigator, reviewer):
+    for a, b in SAME_NAMES:
+        assert same_person(a, b) and same_person(b, a), (a, b)
+    for a, b in OTHER_NAMES:
+        assert not same_person(a, b), (a, b)
+    with pytest.raises(ValueError, match="another person"):
+        _review(_for(investigator, "insurer", name="Ana Weiß"), reviewer, reviewer="ana weiss")
+
+
+def test_garbage_inside_a_review_never_raises(investigator, reviewer):
+    doc = _for(investigator, "insurer")
+    good = _review(doc, reviewer)
+    for k in list(good):
+        for v in (None, 1.5, [], {}, "\ud800", True):
+            assert not verify_report(doc, review={**good, k: v}).ok, (k, v)
+
+
+def test_cli_checks_the_second_review(tmp_path, investigator, reviewer, capsys):
+    doc = _for(investigator, "insurer")
+    rj, rv = tmp_path / "report.json", tmp_path / "review.json"
+    rj.write_text(json.dumps(doc))
+    rv.write_text(json.dumps(_review(doc, reviewer)))
+    args = ["verify-report", str(rj), "--key", investigator.public_key.to_text()]
+    assert cli_main(args) == 1
+    assert "review_missing" in capsys.readouterr().out
+    args += ["--review", str(rv), "--reviewer-key", reviewer.public_key.to_text()]
+    assert cli_main(args) == 0
+    out = capsys.readouterr().out
+    assert "for      insurer" in out and "approve by Ben Reviewer" in out and "VERIFIED report" in out
+    assert cli_main(args + ["--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["review_decision"] == "approve"

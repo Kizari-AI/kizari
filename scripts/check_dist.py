@@ -188,7 +188,7 @@ def python_smoke(dist: Path) -> Path:
     # Closed and private commands are not offered.
     helptext = run([k, "--help"], cwd=work)
     listed = helptext[helptext.index("{") + 1:helptext.index("}")].split(",")
-    for name in ("sign", "replay"):
+    for name in ("sign", "review", "replay"):
         if name in listed:
             sys.exit(f"`kizari {name}` is listed in the open package")
     run([k, "import", "not-a-source", "x.json"], cwd=work, ok=False)

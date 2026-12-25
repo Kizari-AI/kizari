@@ -483,8 +483,10 @@ def _cmd_verify_report(args: argparse.Namespace) -> int:
 
     keys = [PublicKey.from_text(k) for k in args.key] if args.key else None
     bkeys = [PublicKey.from_text(k) for k in args.bundle_key] if args.bundle_key else None
+    rkeys = [PublicKey.from_text(k) for k in args.reviewer_key] if args.reviewer_key else None
     res = verify_report(args.report, pdf=args.pdf, bundle=args.bundle, trusted_keys=keys, bundle_keys=bkeys,
-                        anchors=_anchor_files(args.anchor), tsa_roots=_tsa_roots(args))
+                        anchors=_anchor_files(args.anchor), tsa_roots=_tsa_roots(args), review=args.review,
+                        reviewer_keys=rkeys)
     if args.json:
         print(json.dumps(res.as_dict(), indent=2))
         return 0 if res.ok else 1
@@ -493,6 +495,11 @@ def _cmd_verify_report(args: argparse.Namespace) -> int:
           f"({'key supplied with --key' if res.key_source == 'supplied' else 'key taken from the report'})")
     print(f"bundle   {res.bundle_hash}" + ("  (checked)" if res.bundle_checked else "  (not checked: pass --bundle)"))
     print(f"pdf      {'checked' if res.pdf_checked else 'not checked: pass --pdf'}")
+    if res.audience:
+        print(f"for      {res.audience}" + ("" if res.review_required else "  (no second review needed)"))
+    if res.reviewer:
+        print(f"review   {res.review_decision} by {res.reviewer} at {res.reviewed_at}"
+              f"  (conflicts stated: {res.review_conflicts})")
     if res.bundle_checked:
         print(f"anchor   {('evidence existed by ' + res.anchored_at) if res.anchored_at else 'not anchored'}")
     for issue in res.issues:
@@ -1151,7 +1158,8 @@ def _cmd_policy_month(args) -> int:
     try:
         doc = json.loads(Path(args.record).read_text())
         histories = [json.loads(Path(h).read_text()) for h in args.history or []]
-        res = check_record(doc, histories=histories, roots=_tsa_roots(args))
+        res = check_record(doc, histories=histories, roots=_tsa_roots(args),
+                           signer_keys=[PublicKey.from_text(k) for k in args.signer_key] if args.signer_key else None)
     except (OSError, ValueError) as e:
         print(f"policy month: {e}", file=sys.stderr)
         return 2
@@ -1169,6 +1177,12 @@ def _cmd_policy_month(args) -> int:
         print(f"timestamped by {res.timestamp['existed_by']} ({who}; anchor {res.timestamp['anchor_id']})")
     else:
         print("not timestamped: the file carries no anchor")
+    for s in res.signed:
+        print(f"signed by {s['key_id']}, a key you gave (the signer states {s['signed_at']})")
+    for s in res.signatures_not_checked:
+        print(f"signature by {s['key_id']} not checked: give the record keeper's published key with --signer-key")
+    if not res.signed and not res.signatures_not_checked:
+        print("not signed by the record keeper")
     if res.rechecked:
         print(f"worked out again from the histories: {', '.join(res.rechecked)}")
     if res.not_rechecked:
@@ -1677,6 +1691,8 @@ def main(argv: list[str] | None = None) -> int:
         return _replay(argv[1:])
     if argv[:1] == ["sign"]:
         return _delegate("kizari_report.cli", "the report builder (kizari-report)", ["sign", *argv[1:]], "kizari")
+    if argv[:1] == ["review"]:
+        return _delegate("kizari_report.cli", "the report builder (kizari-report)", ["review", *argv[1:]], "kizari")
     if argv[:1] == ["import"]:
         return _import_main(argv[1:])
     p = argparse.ArgumentParser(prog="kizari")
@@ -1753,6 +1769,8 @@ def main(argv: list[str] | None = None) -> int:
     vr.add_argument("--bundle", help="evidence bundle the report is about")
     vr.add_argument("--key", action="append", help="trusted investigator key, ed25519:<base64url>")
     vr.add_argument("--bundle-key", action="append", help="trusted run signing key for the bundle")
+    vr.add_argument("--review", help="review.json, the second review; needed for insurer and dispute reports")
+    vr.add_argument("--reviewer-key", action="append", help="trusted reviewer key, ed25519:<base64url>")
     vr.add_argument("--anchor", action="append", help="anchor file kept outside the bundle")
     vr.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
     vr.add_argument("--json", action="store_true")
@@ -1762,6 +1780,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser("replay", help="replay a recorded run (kizari-replay)", add_help=False)
     if _installed("kizari_report.cli"):
         sub.add_parser("sign", help="sign a report draft (kizari-report)", add_help=False)
+        sub.add_parser("review", help="sign a second review of a report (kizari-report)", add_help=False)
     lg = sub.add_parser("login", help="sign in or sign up in the browser to send runs to hosted Kizari (free plan)")
     lg.add_argument("--url", help="ingest address (default https://api.kizari.us, or KIZARI_INGEST_URL)")
     lg.add_argument("--app-url", help="Workbench address (default https://app.kizari.us, or KIZARI_APP_URL)")
@@ -1858,6 +1877,8 @@ def main(argv: list[str] | None = None) -> int:
     pm.add_argument("record", help="monthly record JSON (kizari-policy-month/1), as downloaded from the Workbench")
     pm.add_argument("--history", action="append", metavar="FILE",
                     help="an exported policy history; its entry in the record is worked out again (repeatable)")
+    pm.add_argument("--signer-key", action="append", metavar="KEY",
+                    help="the record keeper's published key (ed25519:...); the record must be signed by one given (repeatable)")
     pm.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
     pm.add_argument("--json", action="store_true")
     pm.set_defaults(func=_cmd_policy_month)

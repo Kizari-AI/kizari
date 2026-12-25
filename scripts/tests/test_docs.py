@@ -76,7 +76,7 @@ def test_python_quick_start_runs_as_written_and_tampering_fails(tmp_path):
 
 def test_docs_name_only_commands_the_cli_has():
     help_text = _kizari("--help", cwd=ROOT).stdout
-    real = set(re.search(r"\{([a-z,-]+)\}", help_text).group(1).split(",")) | {"replay", "sign"}
+    real = set(re.search(r"\{([a-z,-]+)\}", help_text).group(1).split(",")) | {"replay", "sign", "review"}
     named = set()
     for page in _pages():
         for block in re.findall(r"```(?:bash|text)?\n(.*?)```", page.read_text(encoding="utf-8"), re.S):

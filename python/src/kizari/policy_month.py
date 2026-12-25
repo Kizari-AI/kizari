@@ -17,9 +17,14 @@ hash is timestamped by public timestamp authorities in an ordinary anchor (:mod:
 as a leaf of kind ``policy-month``. Nobody, Kizari included, can then change the record without the
 hash or the timestamp showing it.
 
+The record keeper may also sign the hash (``signatures``, :func:`sign_record`). A signature that
+verifies with the key the record keeper published shows that the record came from them; it does not
+show that the record is complete or true. ``signed_at`` is the signer's own statement of the time.
+
 What can be checked without Kizari, and what cannot:
 
-* The hash and the timestamp always (:func:`check_record`).
+* The hash and the timestamp always (:func:`check_record`), and a signature once the reader gives the
+  record keeper's published key.
 * ``head``, ``in_force`` and ``written`` are worked out from the policy histories alone. Given the
   exported histories, :func:`check_record` works them out again and compares. Versions cannot be
   backdated (a version takes effect no earlier than it was written), so a version written after the
@@ -40,10 +45,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .canonical import hash_obj
+from .canonical import canonical_bytes, hash_obj
+from .crypto import PublicKey, Signer
 from .policy import HISTORY_FORMAT, STATES, PolicyError, check_history, parse_content
 
 FORMAT = "kizari-policy-month/1"
+#: What a signature over a record is for, inside the signed bytes, so it can stand for nothing else.
+SIGNATURE_KIND = "kizari-policy-month-signature/1"
 #: The kind of an anchor leaf that holds a monthly record. Its subject names the organisation and month.
 ANCHOR_KIND = "policy-month"
 #: The parts of a record that only the record keeper can state.
@@ -102,8 +110,23 @@ def previous_month(now: dt.datetime) -> str:
 
 def record_hash(record: Mapping[str, Any]) -> str:
     """The hash of a record: canonical JSON of every field except ``record_hash``, ``anchors`` and
-    ``signatures`` (kept apart for a later signature over the hash; nothing writes or checks one yet)."""
+    ``signatures``, which are about the hash."""
     return hash_obj({k: v for k, v in record.items() if k not in OUTSIDE_HASH})
+
+
+def signed_bytes(hash_: str, signed_at: str) -> bytes:
+    """The bytes a signature over a record covers. The hash already covers the organisation, month and revision."""
+    return canonical_bytes({"kind": SIGNATURE_KIND, "record_hash": hash_, "signed_at": signed_at})
+
+
+def sign_record(record: Mapping[str, Any], signer: Signer, signed_at: dt.datetime | str) -> dict:
+    """One entry for a record's ``signatures``. Refuses a record that does not match its own hash."""
+    if record.get("format") != FORMAT or record_hash(record) != record.get("record_hash"):
+        raise MonthError("the record does not match its hash, so it is not signed")
+    at = _text(signed_at) if isinstance(signed_at, dt.datetime) else signed_at
+    if not _is_time(at) or at < record["made_at"]:
+        raise MonthError("signed_at is a UTC time with microseconds, no earlier than the record was made")
+    return {"key_id": signer.key_id, "signed_at": at, "sig": signer.sign(signed_bytes(record["record_hash"], at))}
 
 
 def policy_entry(history: Mapping[str, Any], month: str) -> dict | None:
@@ -231,10 +254,15 @@ class MonthCheck:
     #: When a timestamp authority saw the record's hash (the earliest that verifies), and who signed.
     timestamp: dict | None = None
     problems: list[dict] = field(default_factory=list)
+    #: The signatures that verified with a key the reader gave: {key_id, signed_at}.
+    signed: list[dict] = field(default_factory=list)
+    #: Signatures the record names that were not checked, because no key given fits: {key_id, signed_at}.
+    signatures_not_checked: list[dict] = field(default_factory=list)
 
     def to_json(self) -> dict:
         return {"ok": self.ok, "month": self.month, "record_hash": self.record_hash, "policies": self.policies,
                 "rechecked": self.rechecked, "not_rechecked": self.not_rechecked, "timestamp": self.timestamp,
+                "signed": self.signed, "signatures_not_checked": self.signatures_not_checked,
                 "stated": list(STATED), "problems": self.problems}
 
 
@@ -389,13 +417,47 @@ def _check_anchors(doc: Mapping[str, Any], roots: Any, bad) -> dict | None:
     return best
 
 
-def check_record(doc: Any, *, histories: Iterable[Any] = (), roots: Any = None) -> MonthCheck:
+def _check_signatures(doc: Mapping[str, Any], matches: bool, keys: Mapping[str, PublicKey] | None, bad
+                      ) -> tuple[list[dict], list[dict]]:
+    """(signatures that verified with a key given, signatures no key given fits)."""
+    sigs = doc.get("signatures", [])
+    good: list[dict] = []
+    unchecked: list[dict] = []
+    if not isinstance(sigs, list) or not all(
+            isinstance(s, Mapping) and isinstance(s.get("key_id"), str) and isinstance(s.get("sig"), str)
+            and _is_time(s.get("signed_at")) for s in sigs):
+        bad(None, "bad_signature", "signatures is a list of entries with a key id, a time and a signature")
+        return good, unchecked
+    refused = False
+    for s in sigs:
+        entry = {"key_id": s["key_id"], "signed_at": s["signed_at"]}
+        key = (keys or {}).get(s["key_id"])
+        if key is None:
+            unchecked.append(entry)
+        elif matches and s["signed_at"] >= doc["until"] and key.verify(signed_bytes(doc["record_hash"], s["signed_at"]), s["sig"]):
+            good.append(entry)
+        else:
+            refused = True
+            bad(None, "bad_signature", f"the signature by {s['key_id']} does not verify")
+    if keys is not None and not good and not refused:
+        if unchecked:
+            bad(None, "unknown_signer", f"the record was signed by {', '.join(e['key_id'] for e in unchecked)},"
+                                        " which is not a key you gave")
+        else:
+            bad(None, "not_signed", "the record has no signature")
+    return good, unchecked
+
+
+def check_record(doc: Any, *, histories: Iterable[Any] = (), roots: Any = None,
+                 signer_keys: Iterable[PublicKey] | None = None) -> MonthCheck:
     """Check a monthly record: its fields, its hash, the anchors it carries, and against any histories given.
 
     For each history given (``kizari-policy-history/1``, as exported), the policy's entry is worked
     out again and compared, and each acknowledgement must name a version of it by that version's
     hash. A policy that had a version by the end of the month but is missing from the record is a
-    problem. ``roots``: timestamp roots to trust instead of the pinned ones.
+    problem. ``roots``: timestamp roots to trust instead of the pinned ones. ``signer_keys``: the
+    keys the record keeper published; the record must then carry a signature by one of them. Without
+    them a signature is reported as not checked.
     """
     doc = _load(doc)
     problems: list[dict] = []
@@ -406,8 +468,11 @@ def check_record(doc: Any, *, histories: Iterable[Any] = (), roots: Any = None) 
     if not _shape(doc, bad):
         return MonthCheck(False, doc.get("month") if isinstance(doc.get("month"), str) else None, None, 0,
                           problems=problems)
-    if record_hash(doc) != doc.get("record_hash"):
+    matches = record_hash(doc) == doc.get("record_hash")
+    if not matches:
         bad(None, "record_hash_mismatch", "the record does not match its hash")
+    signed, unchecked = _check_signatures(
+        doc, matches, None if signer_keys is None else {k.key_id: k for k in signer_keys}, bad)
     stamp = _check_anchors(doc, roots, bad)
     by_id = {p["policy_id"]: p for p in doc["policies"]}
     malformed = {pr["policy"] for pr in problems if pr["problem"] == "malformed" and pr["policy"]}
@@ -464,4 +529,5 @@ def check_record(doc: Any, *, histories: Iterable[Any] = (), roots: Any = None) 
     return MonthCheck(ok=not problems, month=doc["month"], record_hash=doc.get("record_hash"),
                       policies=len(doc["policies"]), rechecked=rechecked,
                       not_rechecked=sorted(set(by_id) - set(rechecked)),
-                      timestamp=stamp if not problems else None, problems=problems)
+                      timestamp=stamp if not problems else None, problems=problems,
+                      signed=signed if not problems else [], signatures_not_checked=unchecked)

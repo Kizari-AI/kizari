@@ -4,6 +4,7 @@ import json
 
 import pytest
 from kizari.cli import main
+from kizari.crypto import LocalSigner
 from kizari.policy_month import (
     ANCHOR_KIND,
     MonthError,
@@ -14,6 +15,8 @@ from kizari.policy_month import (
     month_bounds,
     previous_month,
     record_hash,
+    sign_record,
+    signed_bytes,
 )
 from test_policy import AUTHOR, POLICY, T1, T2, T3, T4, TENANT, content, history, three
 
@@ -152,10 +155,10 @@ def test_record_fields_are_checked():
     assert [p["problem"] for p in check_record(rec).problems] == ["malformed"]
     with pytest.raises(MonthError):
         check_record({"format": "kizari-policy-history/1"})
-    # A signature added later sits outside the hash, like the anchors.
+    # Signatures sit outside the hash, like the anchors: an unreadable one is a problem of its own.
     rec = december()
     rec["signatures"] = [{"by": "someone"}]
-    assert check_record(rec).ok
+    assert [p["problem"] for p in check_record(rec).problems] == ["bad_signature"]
 
 
 # ---------------------------------------------------------------------------- timestamps
@@ -273,3 +276,94 @@ def test_an_acknowledgement_cannot_predate_the_version_it_names():
     # Made after the version was written, the same acknowledgement is kept.
     late = member_ack(2, "2026-12-11T00:00:00.000000Z", h)
     assert december(member_acks=[late])["policies"][0]["acknowledgements"]["members"][0]["version"] == 2
+
+
+# ---------------------------------------------------------------------------- signatures
+
+KEY, OTHER_KEY = LocalSigner.from_seed(b"\x01" * 32), LocalSigner.from_seed(b"\x02" * 32)
+
+
+def signed(signer=KEY, at=JAN2):
+    rec = december()
+    rec["signatures"] = [sign_record(rec, signer, at)]
+    return rec
+
+
+def problems(rec, *keys):
+    res = check_record(rec, signer_keys=[k.public_key for k in keys] if keys else None)
+    return res, [p["problem"] for p in res.problems]
+
+
+def test_a_signature_checks_with_the_published_key_and_leaves_the_hash_alone():
+    rec = signed()
+    assert rec["record_hash"] == december()["record_hash"] == record_hash(rec)
+    res, bad = problems(rec, KEY)
+    assert res.ok and bad == []
+    assert res.signed == [{"key_id": KEY.key_id, "signed_at": JAN2}] and res.signatures_not_checked == []
+
+
+def test_without_a_key_the_signature_is_reported_as_not_checked():
+    res, bad = problems(signed())
+    assert res.ok and bad == [] and res.signed == []
+    assert res.signatures_not_checked == [{"key_id": KEY.key_id, "signed_at": JAN2}]
+    assert check_record(december()).ok  # an unsigned record is as valid as before
+
+
+def test_a_missing_other_or_broken_signature_is_a_problem_once_a_key_is_given():
+    assert problems(december(), KEY)[1] == ["not_signed"]
+    assert problems(signed(OTHER_KEY), KEY)[1] == ["unknown_signer"]
+    forged = signed(OTHER_KEY)
+    forged["signatures"][0]["key_id"] = KEY.key_id
+    assert problems(forged, KEY)[1] == ["bad_signature"]
+    moved = signed()
+    moved["signatures"][0]["signed_at"] = "2027-01-03T03:00:00.000000Z"
+    assert problems(moved, KEY)[1] == ["bad_signature"]
+    for shape in ({}, None, [1], [{"key_id": KEY.key_id, "sig": "ed25519:AA"}]):
+        rec = {**december(), "signatures": shape}
+        assert problems(rec)[1] == ["bad_signature"], shape
+
+
+def test_a_changed_record_fails_even_with_its_hash_made_again():
+    rec = signed()
+    rec["policies"][0]["flags"] = {"flags": 0, "runs": 0}
+    assert "record_hash_mismatch" in problems(rec, KEY)[1] and problems(rec, KEY)[0].signed == []
+    rec["record_hash"] = record_hash(rec)
+    assert problems(rec, KEY)[1] == ["bad_signature"]
+
+
+def test_one_good_signature_is_enough_when_the_key_was_replaced():
+    rec = signed(OTHER_KEY)
+    rec["signatures"].append(sign_record(rec, KEY, JAN2))
+    res, bad = problems(rec, KEY)
+    assert res.ok and [s["key_id"] for s in res.signed] == [KEY.key_id]
+    assert [s["key_id"] for s in res.signatures_not_checked] == [OTHER_KEY.key_id]
+    assert len(problems(rec, KEY, OTHER_KEY)[0].signed) == 2
+
+
+def test_a_record_that_does_not_match_its_hash_is_not_signed():
+    rec = december()
+    rec["policies"] = []
+    with pytest.raises(MonthError):
+        sign_record(rec, KEY, JAN2)
+    with pytest.raises(MonthError):
+        sign_record(december(), KEY, "2027-01-01T00:00:00.000000Z")  # before it was made
+
+
+def test_the_signed_bytes_are_fixed():
+    assert signed_bytes("sha256:" + "ab" * 32, JAN2) == (
+        b'{"kind":"kizari-policy-month-signature/1","record_hash":"sha256:' + b"ab" * 32
+        + b'","signed_at":"2027-01-02T03:00:00.000000Z"}')
+
+
+def test_the_command_checks_a_signature(tmp_path, capsys):
+    f = tmp_path / "rec.json"
+    f.write_text(json.dumps(signed()))
+    assert main(["policy", "month", str(f)]) == 0
+    assert "not checked: give the record keeper's published key" in capsys.readouterr().out
+    assert main(["policy", "month", str(f), "--signer-key", KEY.public_key.to_text()]) == 0
+    assert f"signed by {KEY.key_id}, a key you gave" in capsys.readouterr().out
+    assert main(["policy", "month", str(f), "--signer-key", OTHER_KEY.public_key.to_text()]) == 1
+    assert "unknown_signer" in capsys.readouterr().out
+    f.write_text(json.dumps(december()))
+    assert main(["policy", "month", str(f)]) == 0
+    assert "not signed by the record keeper" in capsys.readouterr().out

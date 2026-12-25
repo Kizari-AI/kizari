@@ -1,5 +1,10 @@
 # Changelog: kizari (Python)
 
+## 0.6.0 (2026-12-25)
+
+- Second review of reports: a report may name its audience (`internal`, `customer`, `insurer`, `dispute`), signed in the content and the attestation. One issued for an insurer or a dispute fails `kizari verify-report` unless `--review review.json` approves it (`kizari-report-review/0.1`), signed by another person with another key over that exact report. `--reviewer-key` gives the reviewer keys to trust and is needed for these reports. `kizari.report.sign_review` and `check_review` make and check one. A report that names an audience is format 0.2 with its own signing context, so earlier releases refuse it instead of verifying it without its review. Format 0.1 reports name no audience and are checked as before.
+- Signatures over monthly policy records: a `kizari-policy-month/1` file may carry `signatures`, each over the record's hash and the time the signer states. `kizari policy month RECORD --signer-key KEY` requires one by a key you give; without the option a signature is reported as not checked. `kizari.policy_month.sign_record` makes one. The record's hash and format are unchanged, and earlier releases ignore the field.
+
 ## 0.5.0 (2026-12-22)
 
 - `kizari groups push PATHS...` sends agent group files (`kizari-group/1` JSON) from a repository to hosted Kizari with a policy key, as `kizari policy push` does for policies. Each file's name without `.json` is the group's short name; two files for one group, or a file that is not a valid group, stop the push before anything is sent. `--dry-run` and `--retire-missing` work as for policies.

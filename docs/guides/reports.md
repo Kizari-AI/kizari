@@ -10,6 +10,16 @@ It fails if the PDF or the report content changed, if the signature does not ver
 
 `kizari verify-report --bundle` is the full check: it verifies every event in the bundle and recomputes every sealed finding. A browser verification page is planned. It checks less: the report signature, the PDF and the bundle's manifest hash, but not the individual events and not the sealed findings. Use the command line for full bundle verification.
 
+### Reports for an insurer or a dispute
+
+A report says who it is issued for: `internal`, `customer`, `insurer` or `dispute`. The last two need a second review: `review.json`, signed by another person with their own key. It names the exact signed report, the reviewer's answer to each review check, any ties to a party in the case, and the decision. Pass it with the report:
+
+```
+kizari verify-report report.json --pdf report.pdf --bundle case.zip --key ed25519:<investigator key> --review review.json --reviewer-key ed25519:<reviewer key>
+```
+
+A report for an insurer or a dispute fails without a review. It also fails if the review was signed with the investigator's key or name, is about another version, was changed, or returned the report. A review shows that the holder of the reviewer key signed those answers. It cannot show that they are right, or that two differently spelled names are two people: check who the keys belong to. Give the reviewer key as well: a key known only from the review itself does not count. Reports issued before this rule are format 0.1, name no audience and are checked as before. A report that names an audience is format 0.2, which releases up to 0.5.0 refuse with `unsupported_version`: use `kizari` 0.6.0 or later to check it.
+
 ## Who writes reports
 
 Report drafting and signing are part of the Kizari service, not the open package. What is open is everything a recipient needs to check a report without trusting Kizari: `kizari verify-report` and `kizari verify`.

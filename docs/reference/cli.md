@@ -38,7 +38,7 @@ The `kizari` command ships with the Python package: `pip install kizari`. Every 
 | `kizari push RUNS...` | Upload recorded run directories | hosted Kizari |
 | `kizari logout` | Forget the saved API key | none |
 
-`kizari replay` and `kizari sign` belong to the hosted service. In the open package they only print a message saying so.
+`kizari replay`, `kizari sign` and `kizari review` belong to the hosted service. In the open package they only print a message saying so.
 
 ## verify
 
@@ -88,7 +88,7 @@ Flags: `--bundle FILE`, `--out FILE`, `--tsa digicert|sectigo`, `--tsa-url NAME=
 kizari verify-report report.json --pdf report.pdf --bundle case.zip --key ed25519:<investigator key>
 ```
 
-Flags: `--pdf FILE`, `--bundle FILE`, `--key KEY`, `--bundle-key KEY`, `--anchor FILE`, `--tsa-roots FILE`, `--json`. See [Investigation reports](../guides/reports.md).
+Flags: `--pdf FILE`, `--bundle FILE`, `--key KEY`, `--bundle-key KEY`, `--review FILE`, `--reviewer-key KEY`, `--anchor FILE`, `--tsa-roots FILE`, `--json`. `--review` is needed for reports issued for an insurer or a dispute. See [Investigation reports](../guides/reports.md).
 
 ## import
 
@@ -111,7 +111,7 @@ kizari reconcile cases/*.json [--out findings/] [--check expected/]
 kizari harm predicate.json runs/<run_id> [--json]
 kizari policy verify history.json [--head HASH] [--at TIME] [--tsa-roots PEM] [--json]
 kizari policy check history.json runs/<run_id> [--head HASH] [--group GROUP.json ...] [--customer SEGMENTS.json ...] [--json]
-kizari policy month record.json [--history FILE ...] [--tsa-roots PEM] [--json]
+kizari policy month record.json [--history FILE ...] [--signer-key KEY ...] [--tsa-roots PEM] [--json]
 kizari policy prompt review.json [--history FILE] [--prompt FILE | --payload FILE] [--json]
 kizari policy push policies/ [--repo OWNER/NAME] [--commit SHA] [--ref REF] [--root DIR] [--retire-missing] [--dry-run] [--json]
 kizari groups push groups/ [--repo OWNER/NAME] [--commit SHA] [--ref REF] [--root DIR] [--retire-missing] [--dry-run] [--json]
@@ -124,7 +124,7 @@ kizari groups push groups/ [--repo OWNER/NAME] [--commit SHA] [--ref REF] [--roo
 - `policy verify` exits 1 if any version does not match its hash, the order is wrong, or an attached timestamp anchor does not fit. It prints the time by which each version is shown to have existed. See [Policies](../guides/policies.md).
 - `policy push` reads every `*.json` file under the paths given, checks each one as a `kizari-policy/1` or `/2` policy and sends them all in one request with the key in `KIZARI_API_KEY` (a policy key). A changed file becomes a new version of its policy; an unchanged one writes nothing. It exits 2 when a file is not a valid policy or the source is not named (nothing is sent) and 1 when the server refuses the push (nothing is written). See [Policies](../guides/policies.md#keeping-policies-in-a-repository).
 - `groups push` does the same for agent groups: every `*.json` file must be a `kizari-group/1` group, and its file name without `.json` is the group's short name (`groups/refunds.json` is the group `refunds`). Two files for one short name stop the push. So does finding no files, even with `--retire-missing`: retire the last group in the Workbench. A group changed in the Workbench gets the file's rules again on the next push. Exit codes as for `policy push`. See [Agent inventory](../guides/agents.md#groups-in-a-repository).
-- `policy month` exits 1 if the record does not match its hash, an attached timestamp anchor does not verify or does not fit, or a history given shows other versions in force or written than the record lists. It exits 2 when a file cannot be read. See [Policies](../guides/policies.md#the-monthly-record).
+- `policy month` exits 1 if the record does not match its hash, an attached timestamp anchor does not verify or does not fit, a history given shows other versions in force or written than the record lists, or, with `--signer-key`, the record carries no valid signature by a key given. It exits 2 when a file cannot be read. See [Policies](../guides/policies.md#the-monthly-record).
 - `policy prompt` exits 1 if the review does not match its hash, or if the history or prompt given is not the one reviewed or gives another result when the model's answer is read again. It exits 2 when a file cannot be read. It never checks the model's judgement. See [Policies](../guides/policies.md#comparing-a-policy-with-an-agents-prompt-assisted).
 - `policy check` exits 1 if a check of the version in force at an event matches that event, 3 if nothing matched but some check could not be made (payload missing or not matching its hash, agent not known, event time not readable), and 2 if the history does not check out. A match is a flag, not a finding.
 

@@ -217,7 +217,7 @@ Hosted Kizari writes one for your organisation in the hour after each calendar m
 - `acknowledgements`: who recorded that they read which version during the month, members of your organisation and customers who used a link. A customer is named by a hash of their email address (`email_hash`), not the address, so you can share the record outside your organisation. Someone who knows the address can confirm it: the hash is SHA-256 over the canonical JSON of `kind` (`kizari-ack-email/1`), `tenant_id` and the address trimmed and in lower case. A common address can be guessed by trying it, so treat the hash as hiding the address, not as encryption.
 - `flags`: how many policy flags were raised during the month, and on how many runs.
 
-The record has a hash (`record_hash`) over everything except the hash itself, the anchors and any later signatures. That hash is timestamped by public timestamp authorities, the same way as policy versions, so a record cannot be changed afterwards without it showing. A record is only made once its month has ended, and a timestamp from before the end of the month is reported as a problem.
+The record has a hash (`record_hash`) over everything except the hash itself, the anchors and the signatures. That hash is timestamped by public timestamp authorities, the same way as policy versions, so a record cannot be changed afterwards without it showing. A record is only made once its month has ended, and a timestamp from before the end of the month is reported as a problem.
 
 Check a record offline:
 
@@ -226,6 +226,24 @@ kizari policy month record-2026-12.json --history refunds.json --history discoun
 ```
 
 For each history you give, the command works out `head`, `in_force` and `written` again and compares them with the record. It also checks that every acknowledgement names a real version by its hash. Versions cannot be backdated, so a version written after the month cannot change what that month's record says. A policy whose history you did not give is listed as not worked out again.
+
+### Kizari's signature on a record
+
+Once a record is timestamped, hosted Kizari signs its hash with an Ed25519 key that stays inside AWS KMS. The downloaded file carries the signature under `signatures`: the key's id (`key_id`), the time Kizari states it signed (`signed_at`) and the signature (`sig`). Records made before signing started are signed later, so `signed_at` can be well after `made_at`.
+
+Check it with Kizari's record signing key. The option `--signer-key` needs `kizari` 0.6.0 or later. Kizari has not published this key yet:
+
+```bash
+kizari policy month record-2026-12.json --signer-key ed25519:...
+```
+
+With `--signer-key`, a record that is unsigned, signed by another key, or whose signature does not verify is a problem and the command exits 1. Without it, a signature is reported as not checked. Take the key from Kizari, not from whoever gave you the record.
+
+The signature shows that the record came from Kizari. It does not show that the record is complete or that what it states is true, and `signed_at` is Kizari's word; the outside time is the timestamp's.
+
+The signed bytes are the canonical JSON of `kind` (`kizari-policy-month-signature/1`), `record_hash` and `signed_at`.
+
+### What the record keeper states
 
 The acknowledgements and flag counts are what Kizari stored. The record lists them under `stated`: a history can confirm that an acknowledgement names a version that exists, not that the person read it, and the flag counts cannot be recomputed without the runs.
 
