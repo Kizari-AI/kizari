@@ -8,6 +8,7 @@
 | `KIZARI_INGEST_URL` | `HttpSink`, CLI | Ingest address. For hosted Kizari: `https://api.kizari.us` |
 | `KIZARI_APP_URL` | `kizari login` | Workbench address. Default `https://app.kizari.us` |
 | `KIZARI_CUSTOMER_SALT` | `Recorder` (Python and TypeScript), `kizari customers key`, `kizari customers sync --hash` | Salt for hashing end customer ids (at least 16 bytes). Unset: ids are recorded as given. See [End customers](../guides/end-customers.md) |
+| `LANGFUSE_SECRET_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_PROJECT_ID`, `LANGFUSE_BASE_URL`, `LANGFUSE_HOST` | `kizari sync langfuse` | The Langfuse project to read. Its key is sent to Langfuse only |
 | `KIZARI_NO_HINTS` | CLI | Set to `1` to turn off the one-line hint about `kizari login` |
 
 The names `KIZARI_KEY_FILE` and similar used in examples in this documentation are your own application's settings, not variables the package reads. The signing key is always passed explicitly as a `signer`.
@@ -47,8 +48,8 @@ These pages describe the package versions below. [PyPI](https://pypi.org/project
 
 | Thing | Version |
 | --- | --- |
-| `kizari` (PyPI) | 0.6.0, Python 3.10 to 3.13 |
-| `@kizari/recorder` (npm) | 0.6.0, Node 20 or later |
+| `kizari` (PyPI) | 0.7.0, Python 3.10 to 3.13 |
+| `@kizari/recorder` (npm) | 0.7.0, Node 20 or later |
 | Event schema | 0.1 |
 | Evidence bundle | 0.1, and 0.2 when findings or exhibits are sealed |
 | Anchor | `kizari-anchor/0.1` |
@@ -73,6 +74,7 @@ What needs which release of `kizari`:
 | 0.4.0 | Policies for groups and environments, `kizari customers sync`, `kizari policy month`, `kizari policy prompt`, `kizari bundle --grants` |
 | 0.5.0 | Policies for end customers and segments, `kizari policy check --customer`, `kizari customers verify`, `kizari groups push` |
 | 0.6.0 | Reports that name their audience (report format 0.2), `kizari verify-report --review`, `kizari policy month --signer-key` |
+| 0.7.0 | `kizari review`, `kizari sync langfuse` |
 
 In TypeScript, end customer labels and `environment`, `instance` and `groups` need `@kizari/recorder` 0.3.0 or later.
 

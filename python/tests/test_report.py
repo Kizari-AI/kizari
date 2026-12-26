@@ -185,10 +185,9 @@ def test_sign_without_builder_says_so(monkeypatch, capsys):
     import sys
 
     monkeypatch.setitem(sys.modules, "kizari_report.cli", None)
-    for command in ("sign", "review"):
-        assert cli_main([command, "x"]) == 2
-        err = capsys.readouterr().err
-        assert "kizari-report" in err and "not included in the open source package" in err
+    assert cli_main(["sign", "x"]) == 2
+    err = capsys.readouterr().err
+    assert "kizari-report" in err and "not included in the open source package" in err
 
 
 def test_closed_commands_are_not_listed_without_their_packages(monkeypatch, capsys):
@@ -201,7 +200,7 @@ def test_closed_commands_are_not_listed_without_their_packages(monkeypatch, caps
     out = capsys.readouterr().out
     assert "verify" in out and "{" in out
     listed = out[out.index("{") + 1:out.index("}")].split(",")
-    assert not {"sign", "review", "replay"} & set(listed)
+    assert not {"sign", "replay"} & set(listed) and "review" in listed
     assert cli_main(["replay", "l0", "x"]) == 2
     assert "not included in the open source package" in capsys.readouterr().err
 
@@ -452,3 +451,137 @@ def test_cli_checks_the_second_review(tmp_path, investigator, reviewer, capsys):
     assert "for      insurer" in out and "approve by Ben Reviewer" in out and "VERIFIED report" in out
     assert cli_main(args + ["--json"]) == 0
     assert json.loads(capsys.readouterr().out)["review_decision"] == "approve"
+
+
+# ---- kizari review: the reviewer signs with the open package alone ----
+
+ALL = [a for c in REVIEW_CHECKS for a in ("--confirm", c)]
+
+
+@pytest.fixture()
+def desk(bundle, investigator, tmp_path):
+    """The reviewer's folder and key file, and what they type."""
+    path, h = bundle
+    doc = sign_report({**_report(h), "audience": "insurer"}, pdf_bytes=PDF, bundle_hash=h, report_id="KR-1", version=1,
+                      issued_at="2026-12-14T12:00:00Z", issuer="Kizari", investigator="Ana", signer=investigator)
+    work = tmp_path / "desk"
+    work.mkdir()
+    (work / "report.json").write_text(json.dumps(doc))
+    (work / "report.pdf").write_bytes(PDF)
+    (work / "case.zip").write_bytes(path.read_bytes())
+    key = tmp_path / "reviewer.key"
+    assert cli_main(["keygen", str(key)]) == 0
+
+    def review(*extra, decision="approve", ikey=None):
+        return cli_main(["review", str(work), "--key", str(key), "--reviewer", "Ben Reviewer", "--investigator-key",
+                         ikey or investigator.public_key.to_text(), "--conflicts", "none", "--decision", decision,
+                         "--reviewed-at", LATER, *extra])
+
+    return work, key, review
+
+
+def test_a_review_is_signed_without_the_report_builder(desk, investigator, monkeypatch, capsys):
+    import sys
+
+    from kizari.keyd import load_key_file
+
+    monkeypatch.setitem(sys.modules, "kizari_report", None)
+    monkeypatch.setitem(sys.modules, "kizari_report.cli", None)
+    work, key, review = desk
+    assert review(*ALL) == 0
+    assert "approved KR-1 v1 by Ben Reviewer" in capsys.readouterr().out
+    check = ["verify-report", str(work / "report.json"), "--pdf", str(work / "report.pdf"), "--bundle",
+             str(work / "case.zip"), "--key", investigator.public_key.to_text()]
+    assert cli_main(check) == 1
+    assert cli_main(check + ["--review", str(work / "review.json"), "--reviewer-key",
+                             load_key_file(key).public_key.to_text()]) == 0
+    assert review(*ALL) == 2 and "never overwritten" in capsys.readouterr().err
+
+
+def test_a_review_is_refused_when_something_is_wrong(desk, investigator, tmp_path, capsys):
+    work, _, review = desk
+
+    def refused(text, *a, **kw):
+        assert review(*a, **kw) == 2
+        assert text in capsys.readouterr().err
+        assert not (work / "review.json").exists()
+
+    refused("needs every check", "--confirm", "limits_stated")
+    refused("unknown check", *ALL, "--confirm", "looks_fine")
+    refused("does not verify", *ALL, ikey=LocalSigner.from_seed(bytes(range(3, 35))).public_key.to_text())
+    refused("review failed", *ALL, ikey="ed25519:nonsense")
+    # Evidence that fails can be returned with reasons but not approved.
+    (work / "case.zip").write_bytes(b"not a bundle")
+    refused("cannot be approved", *ALL)
+    reasons = tmp_path / "reasons.txt"
+    reasons.write_text("The evidence does not verify.")
+    assert review("--notes-file", str(reasons), decision="return") == 0
+    assert json.loads((work / "review.json").read_text())["decision"] == "return"
+
+
+def test_a_malformed_report_file_is_refused(desk, investigator, tmp_path, monkeypatch, capsys):
+    from pathlib import Path as P
+
+    work, _, review = desk
+    good = json.loads((work / "report.json").read_text())
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(good))  # even a report that verifies must not stand in for this one
+    opened = []
+    real = P.read_bytes
+    monkeypatch.setattr(P, "read_bytes", lambda self: opened.append(self) or real(self))
+    att = good["attestation"]
+    for bad in (json.dumps(str(other)), "null", "[]", "7", "{", "[" * 100_000, "{}",
+                json.dumps({**good, "attestation": {**att, "key_id": ["x"]}}),
+                json.dumps({**good, "attestation": {**att, "sig": {"a": 1}}}),
+                json.dumps({**good, "attestation": {**att, "issued_at": 5}})):
+        (work / "report.json").write_text(bad)
+        assert review(*ALL) == 2
+        assert "review failed: " in capsys.readouterr().err
+        assert not (work / "review.json").exists()
+    assert work / "report.json" in opened and other not in opened
+
+
+@pytest.mark.parametrize("field", ["report_id", "report_hash", "pdf_sha256", "bundle_hash", "issued_at", "investigator",
+                                   "key_id", "public_key", "sig"])
+@pytest.mark.parametrize("value", [None, 5, ["x"], {"a": 1}])
+def test_verify_report_does_not_raise_on_a_field_of_the_wrong_kind(investigator, field, value):
+    doc = _for(investigator, "customer")
+    doc["attestation"][field] = value
+    for keys in (None, [investigator.public_key]):
+        assert not verify_report(doc, pdf=PDF, trusted_keys=keys).ok
+
+
+def test_a_signed_review_is_never_replaced(desk, tmp_path):
+    import threading
+
+    from kizari.report_review import ReviewRefused, write_review
+
+    work, _, review = desk
+    out = tmp_path / "out"
+    out.mkdir()
+    target = tmp_path / "elsewhere.json"
+    try:
+        (out / "review.json").symlink_to(target)  # points at nothing yet
+    except OSError:
+        pass  # Windows without the right to make links
+    else:
+        assert review(*ALL, "--out", str(out)) == 2 and not target.exists()
+        (out / "review.json").unlink()
+    (out / "review.json").write_text("kept")
+    assert review(*ALL, "--out", str(out)) == 2 and (out / "review.json").read_text() == "kept"
+    (out / "review.json").unlink()
+    # Of many at once exactly one is written, and it stays.
+    start, wrote = threading.Barrier(8), []
+
+    def one(n):
+        start.wait()
+        try:
+            write_review(out, {"n": n})
+        except ReviewRefused:
+            return
+        wrote.append(n)
+
+    threads = [threading.Thread(target=one, args=(n,)) for n in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(wrote) == 1 and json.loads((out / "review.json").read_text()) == {"n": wrote[0]}

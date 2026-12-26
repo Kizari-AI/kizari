@@ -508,6 +508,33 @@ def _cmd_verify_report(args: argparse.Namespace) -> int:
     return 0 if res.ok else 1
 
 
+def _cmd_review(args: argparse.Namespace) -> int:
+    from .keyd import load_key_file
+    from .report import APPROVE, REVIEW_CHECKS
+    from .report_review import review_folder, write_review
+
+    unknown = [c for c in args.confirm or [] if c not in REVIEW_CHECKS]
+    if unknown:
+        print("review failed: unknown check " + ", ".join(unknown), file=sys.stderr)
+        return 2
+    try:
+        ikeys = [PublicKey.from_text(k) for k in args.investigator_key]
+        bkeys = [PublicKey.from_text(k) for k in args.bundle_key] if args.bundle_key else None
+        notes = Path(args.notes_file).read_text(encoding="utf-8").strip() if args.notes_file else ""
+        review = review_folder(args.work, signer=load_key_file(args.key), reviewer=args.reviewer,
+                               decision=args.decision, confirmed=args.confirm or [], conflicts=args.conflicts,
+                               notes=notes, reviewed_at=args.reviewed_at, bundle=args.bundle,
+                               investigator_keys=ikeys, bundle_keys=bkeys)
+        path = write_review(args.out or args.work, review)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"review failed: {e}", file=sys.stderr)
+        return 2
+    print(f"{'approved' if args.decision == APPROVE else 'returned'} {review['report_id']} v{review['version']}"
+          f" by {review['reviewer']} ({review['key_id']})")
+    print(f"wrote    {path}")
+    return 0
+
+
 _CLOSED = "is part of hosted Kizari and is not included in the open source package"
 
 
@@ -1649,6 +1676,80 @@ def _cmd_customers_sync(args) -> int:
     return 1 if out["refused"] else 0
 
 
+def _since(text: str, now):
+    """A day or time (UTC when no zone is given), or a number of days such as 7d."""
+    import datetime as dt
+
+    from .langfuse_sync import parse_time
+
+    if text.endswith("d") and text[:-1].isdigit() and int(text[:-1]) <= 3650:
+        return now - dt.timedelta(days=int(text[:-1]))
+    t = parse_time(text)
+    if t is None:
+        raise ValueError(f"--since {text!r}: give a date such as 2026-12-01, a time, or a number of days such as 7d")
+    return t
+
+
+def _cmd_sync_langfuse(args) -> int:
+    """Send finished Langfuse traces to the organisation this machine is logged in to."""
+    import contextlib
+    import datetime as dt
+
+    from . import langfuse_sync as ls
+    from .account import AccountError, config_dir, push_events, whoami
+
+    now = dt.datetime.now(dt.timezone.utc)
+    env = os.environ
+    user = args.project or env.get("LANGFUSE_PROJECT_ID") or env.get("LANGFUSE_PUBLIC_KEY")
+    secret = env.get("LANGFUSE_SECRET_KEY")
+    try:
+        since = _since(args.since, now) if args.since else None
+        host = ls.check_host(args.host or env.get("LANGFUSE_BASE_URL") or env.get("LANGFUSE_HOST") or "",
+                             allow_http=args.allow_http)
+    except (ValueError, ls.LangfuseSyncError) as e:
+        print(f"sync langfuse: {e}", file=sys.stderr)
+        return 2
+    if not secret or not user:
+        print("sync langfuse: set LANGFUSE_SECRET_KEY, and LANGFUSE_PUBLIC_KEY or LANGFUSE_PROJECT_ID,"
+              " from the project's settings in Langfuse", file=sys.stderr)
+        return 2
+    try:
+        creds = _creds_or_fail()
+        if creds is None:
+            return 1
+        tenant_id = str(whoami(creds)["tenant_id"])
+        reader = ls.LangfuseReader(host, user, secret)
+        project_id = reader.project_id()
+        folder = Path(args.state) if args.state else config_dir() / "langfuse-sync"
+        path = ls.state_path(folder, creds.url, tenant_id, host, project_id)
+        send = None if args.dry_run else (lambda run: push_events(creds, run.events, run.blobs))
+        # The progress is read only once the lock is held. A dry run writes nothing and takes no lock.
+        with contextlib.nullcontext() if args.dry_run else ls.only_one(path):
+            state = ls.SyncState.load(path)
+            out = ls.sync(reader, tenant_id=tenant_id, host=host, project_id=project_id, state=state, send=send,
+                          now=now, since=since, retry_failed=args.retry_failed,
+                          say=lambda m: print(m, file=sys.stderr))
+    except ls.SyncRunning as e:
+        print(f"sync langfuse: {e}", file=sys.stderr)
+        if args.json:
+            print(json.dumps({"project_id": project_id, "skipped": "already running"}))
+        return 0
+    except (ls.LangfuseSyncError, AccountError, OSError) as e:
+        print(f"sync langfuse: {e}", file=sys.stderr)
+        return 1
+    out = {"project_id": project_id, "dry_run": args.dry_run, **out}
+    if args.json:
+        print(json.dumps(out))
+    else:
+        would = "would send" if args.dry_run else "sent"
+        print(f"{would} {out['sent']} runs, {out['empty']} traces had nothing to record, {out['failed']} failed,"
+              f" {out['unconfirmed']} not confirmed by the server and sent again next time,"
+              f" {out['waiting']} wait for the next sync. A trace is sent once it has been quiet for 30 minutes")
+        if args.dry_run:
+            print("nothing was sent (dry run)")
+    return 1 if out["failed"] or out["unconfirmed"] else 0
+
+
 def _cmd_customers_verify(args) -> int:
     """Check an end customer's activity record, and its runs against any evidence bundles given."""
     from .customer_activity import ActivityError, check_activity
@@ -1691,8 +1792,6 @@ def main(argv: list[str] | None = None) -> int:
         return _replay(argv[1:])
     if argv[:1] == ["sign"]:
         return _delegate("kizari_report.cli", "the report builder (kizari-report)", ["sign", *argv[1:]], "kizari")
-    if argv[:1] == ["review"]:
-        return _delegate("kizari_report.cli", "the report builder (kizari-report)", ["review", *argv[1:]], "kizari")
     if argv[:1] == ["import"]:
         return _import_main(argv[1:])
     p = argparse.ArgumentParser(prog="kizari")
@@ -1775,12 +1874,30 @@ def main(argv: list[str] | None = None) -> int:
     vr.add_argument("--tsa-roots", action="append", help="PEM file of timestamp roots to trust instead of the pinned ones")
     vr.add_argument("--json", action="store_true")
     vr.set_defaults(func=_cmd_verify_report)
+    from .report import APPROVE, RETURN, REVIEW_CHECKS
+
+    rv = sub.add_parser("review", help="check a signed report and sign a second review of it into review.json",
+                        formatter_class=argparse.RawDescriptionHelpFormatter,
+                        epilog="checks to confirm, each with its own --confirm:\n"
+                               + "\n".join(f"  {k}: {t}" for k, t in REVIEW_CHECKS.items()))
+    rv.add_argument("work", help="folder with report.json, report.pdf and the evidence bundle")
+    rv.add_argument("--key", required=True, help="reviewer's raw Ed25519 seed file (mode 0600)")
+    rv.add_argument("--reviewer", required=True, help="reviewer's full name")
+    rv.add_argument("--investigator-key", action="append", required=True, help="trusted investigator public key")
+    rv.add_argument("--bundle", help="evidence bundle (default: case.zip in the folder)")
+    rv.add_argument("--bundle-key", action="append", help="trusted run signing key for the bundle")
+    rv.add_argument("--decision", required=True, choices=[APPROVE, RETURN])
+    rv.add_argument("--confirm", action="append", metavar="CHECK", help="a check you made and answer yes to")
+    rv.add_argument("--conflicts", required=True, help="any tie to a party in the case, or none")
+    rv.add_argument("--notes-file", help="notes; the reasons when returning. They stay in the signed review")
+    rv.add_argument("--reviewed-at", help="override the review time (UTC, for reproducible builds)")
+    rv.add_argument("--out", help="folder for review.json (default: the report folder)")
+    rv.set_defaults(func=_cmd_review)
     # Replay and report signing are closed; list them only where they are installed.
     if _installed("kizari_replay.cli"):
         sub.add_parser("replay", help="replay a recorded run (kizari-replay)", add_help=False)
     if _installed("kizari_report.cli"):
         sub.add_parser("sign", help="sign a report draft (kizari-report)", add_help=False)
-        sub.add_parser("review", help="sign a second review of a report (kizari-report)", add_help=False)
     lg = sub.add_parser("login", help="sign in or sign up in the browser to send runs to hosted Kizari (free plan)")
     lg.add_argument("--url", help="ingest address (default https://api.kizari.us, or KIZARI_INGEST_URL)")
     lg.add_argument("--app-url", help="Workbench address (default https://app.kizari.us, or KIZARI_APP_URL)")
@@ -1987,6 +2104,23 @@ def main(argv: list[str] | None = None) -> int:
     cs.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
     cs.add_argument("--json", action="store_true")
     cs.set_defaults(func=_cmd_customers_sync)
+    sy = sub.add_parser("sync", help="send runs from another tool to your Kizari organisation; needs kizari login")
+    sysub = sy.add_subparsers(dest="sync_cmd", required=True)
+    sl = sysub.add_parser("langfuse", help="finished traces of a Langfuse Cloud or self-hosted v4 project, as unsigned"
+                                           " runs. Reads LANGFUSE_SECRET_KEY and LANGFUSE_PUBLIC_KEY; run it again,"
+                                           " or on a schedule, to send what is new")
+    sl.add_argument("--host", help="address of your Langfuse (default LANGFUSE_BASE_URL or LANGFUSE_HOST)")
+    sl.add_argument("--project", help="Langfuse project id, instead of LANGFUSE_PUBLIC_KEY")
+    sl.add_argument("--since", help="how far back to look: a date, a time or a number of days such as 7d"
+                                    " (default 1d on the first sync, then where the last one stopped)")
+    sl.add_argument("--dry-run", action="store_true", help="read Langfuse and count, send nothing")
+    sl.add_argument("--retry-failed", action="store_true",
+                    help="try the traces again that were set aside as failed")
+    sl.add_argument("--allow-http", action="store_true",
+                    help="accept an http address other than this machine; the key is then sent unencrypted")
+    sl.add_argument("--state", metavar="DIR", help="folder for the sync's progress (default: next to the saved login)")
+    sl.add_argument("--json", action="store_true")
+    sl.set_defaults(func=_cmd_sync_langfuse)
     k = sub.add_parser("keygen", help="write a raw Ed25519 seed for local testing")
     k.add_argument("out")
     k.set_defaults(func=_cmd_keygen)

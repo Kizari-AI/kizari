@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import secrets
@@ -44,7 +45,14 @@ LOGIN_TIMEOUT_SECONDS = 600.0
 
 
 class AccountError(RuntimeError):
-    pass
+    """``status`` and ``code`` are the server's answer, when there was one. ``stored`` is how many
+    events of a run the server had taken when a later batch of it failed."""
+
+    stored = 0
+
+    def __init__(self, message: str, *, status: int | None = None, code: str | None = None):
+        super().__init__(message)
+        self.status, self.code = status, code
 
 
 @dataclass(frozen=True)
@@ -139,13 +147,21 @@ def _request(method: str, url: str, api_key: str, body: Any = None, timeout: flo
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - scheme checked above
             return json.loads(resp.read() or b"null")
     except urllib.error.HTTPError as e:
-        detail = e.read()[:500].decode("utf-8", "replace")
+        raw = e.read()
+        detail = raw[:500].decode("utf-8", "replace")
         if e.code == 401:
             raise _NotAccepted("the server did not accept this API key (wrong, revoked, or for another"
-                               " Kizari deployment)") from None
-        raise AccountError(f"{method} {url} returned {e.code}: {detail}") from None
-    except urllib.error.URLError as e:
-        raise AccountError(f"cannot reach {url}: {e.reason}") from None
+                               " Kizari deployment)", status=401) from None
+        try:
+            code = json.loads(raw).get("error")
+        except (ValueError, AttributeError):
+            code = None
+        raise AccountError(f"{method} {url} returned {e.code}: {detail}", status=e.code,
+                           code=code if isinstance(code, str) else None) from None
+    except (OSError, http.client.HTTPException) as e:  # URLError, and a connection lost during the answer
+        raise AccountError(f"cannot reach {url}: {getattr(e, 'reason', None) or e or type(e).__name__}") from None
+    except ValueError:
+        raise AccountError(f"{method} {url} did not answer with JSON") from None
 
 
 def whoami(creds: Credentials) -> dict:
@@ -194,7 +210,11 @@ def push_run(creds: Credentials, run_dir: str | Path) -> dict:
     events = read_events(events_file)
     if not events:
         raise AccountError(f"{run_dir}: no events")
-    blobs = DirBlobs(events_file.parent / "blobs")
+    return push_events(creds, events, DirBlobs(events_file.parent / "blobs"))
+
+
+def push_events(creds: Credentials, events: list[dict], blobs: Any) -> dict:
+    """Upload one run's events and their payloads, in batches (see :func:`push_run`)."""
     sent = 0
     result: dict = {}
     for i in range(0, len(events), PUSH_BATCH_EVENTS):
@@ -207,7 +227,11 @@ def push_run(creds: Credentials, run_dir: str | Path) -> dict:
             except KeyError:
                 continue  # the server says payload_missing if it does not already have it
         body = {"events": chunk, "blobs": {h: base64.b64encode(b).decode("ascii") for h, b in payloads.items()}}
-        result = _request("POST", creds.url + "/v1/events", creds.api_key, body, timeout=120.0) or {}
+        try:
+            result = _request("POST", creds.url + "/v1/events", creds.api_key, body, timeout=120.0) or {}
+        except AccountError as e:
+            e.stored = sent
+            raise
         sent += len(chunk)
     return {"run_id": events[0]["run_id"], "events": sent, **({"server": result} if result else {})}
 

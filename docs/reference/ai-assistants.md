@@ -50,7 +50,7 @@ and anything in the agent that you could not record and why.
 - `kizari verify` takes a run directory or a bundle as a positional argument and the key as `--key "$(cat agent.pub)"`. There is no `--run` flag.
 - `kizari keygen` takes the output file as an argument and prints the public key: `kizari keygen agent.key > agent.pub`.
 - The command line tool is in the Python package only.
-- `kizari replay`, `kizari sign` and `kizari review` are not in the open package.
+- `kizari replay` and `kizari sign` are not in the open package.
 - Declaring the agent is `recorder.declare(tools=..., framework=...)` on the recorder that `kizari.init` returns, or `kizari agents declare` from a terminal. It needs `kizari` 0.2.0 or later and is Python only. It is optional and lists names only; it is not a scan of the machine.
 - `customer`, `environment`, `instance` and `groups` are options of the recorder and of a run, from 0.3.0. They are not part of `snapshot_config`. An `agent_id` must not hold a session id, a pod name or a customer id.
 - `kizari.use_grant(...)` and `record_grant` are Python only. They record which grant of authority a tool call cites. They do not check or block the call.

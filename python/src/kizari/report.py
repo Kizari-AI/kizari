@@ -399,7 +399,7 @@ def verify_report(doc: Mapping[str, Any] | str | Path, *, pdf: bytes | str | Pat
     if isinstance(doc, (str, Path)):
         try:
             doc = json.loads(Path(doc).read_bytes())
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             return err("bad_report_file", f"cannot read report: {e}")
     if not isinstance(doc, Mapping) or doc.get("format") != FORMAT:
         return err("bad_format", "not a Kizari report")
@@ -414,6 +414,9 @@ def verify_report(doc: Mapping[str, Any] | str | Path, *, pdf: bytes | str | Pat
     missing = [k for k in ATTESTATION_FIELDS + ("sig",) if k not in att]
     if missing:
         return err("bad_attestation", "attestation lacks " + ", ".join(missing))
+    not_text = [k for k in ATTESTATION_FIELDS + ("sig",) if k not in ("version", "supersedes") and not isinstance(att[k], str)]
+    if not_text:
+        return err("bad_attestation", "the attestation needs text in " + ", ".join(not_text))
     res.report_id, res.version = att.get("report_id"), att.get("version")
     res.bundle_hash, res.investigator, res.issued_at = att.get("bundle_hash"), att.get("investigator"), att.get("issued_at")
 

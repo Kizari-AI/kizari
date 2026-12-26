@@ -157,6 +157,25 @@ def _readme_quickstart() -> str:
     return m[1]
 
 
+# A synthetic report for an insurer, signed with a key that is thrown away. Prints its public half.
+ISSUE = """
+import json, os
+from kizari.bundle import verify_bundle
+from kizari.crypto import LocalSigner
+from kizari.report import sign_report
+
+signer = LocalSigner.from_seed(os.urandom(32))
+bundle_hash = verify_bundle("case.zip").bundle_hash
+pdf = b"%PDF-1.4 synthetic placeholder"
+report = {"case": {"id": "cs_example", "title": "Synthetic"}, "bundle_hash": bundle_hash, "audience": "insurer", "sections": []}
+doc = sign_report(report, pdf_bytes=pdf, bundle_hash=bundle_hash, report_id="KR-EXAMPLE", version=1,
+                  issued_at="2026-01-01T00:00:00Z", issuer="Example", investigator="Example Investigator", signer=signer)
+open("report.json", "w").write(json.dumps(doc))
+open("report.pdf", "wb").write(pdf)
+print(signer.public_key.to_text())
+"""
+
+
 def python_smoke(dist: Path) -> Path:
     """Returns the bin directory of a venv with the wheel installed (used by the npm check)."""
     whl, sdist, _ = files(dist)
@@ -185,10 +204,27 @@ def python_smoke(dist: Path) -> Path:
     run([k, "bundle", f"runs/{run_id}", "--key", key, "--no-anchor", "--out", "case.zip"], cwd=work)
     run([k, "verify", "case.zip", "--key", key], cwd=work)
 
+    # A second reviewer signs and a recipient checks, with this wheel alone and nothing sent anywhere.
+    (work / "issue.py").write_text(ISSUE)
+    inv = run([py, "issue.py"], cwd=work).strip()
+    rkey = run([k, "keygen", "reviewer.key"], cwd=work).strip()
+    review = [k, "review", ".", "--key", "reviewer.key", "--reviewer", "Example Reviewer", "--investigator-key", inv,
+              "--conflicts", "none", "--decision", "approve"]
+    check = [k, "verify-report", "report.json", "--pdf", "report.pdf", "--bundle", "case.zip", "--key", inv]
+    run(check, cwd=work, ok=False)
+    run(review, cwd=work, ok=False)  # no check confirmed
+    confirm = [a for c in ("evidence_verifies", "findings_follow", "alternatives_considered", "limits_stated",
+                           "no_legal_conclusions", "conflicts_disclosed") for a in ("--confirm", c)]
+    run(review + confirm, cwd=work)
+    if "VERIFIED report" not in run(check + ["--review", "review.json", "--reviewer-key", rkey], cwd=work):
+        sys.exit("a reviewed report did not verify")
+
     # Closed and private commands are not offered.
     helptext = run([k, "--help"], cwd=work)
     listed = helptext[helptext.index("{") + 1:helptext.index("}")].split(",")
-    for name in ("sign", "review", "replay"):
+    if "review" not in listed:
+        sys.exit("`kizari review` is missing: a second reviewer signs with the open package")
+    for name in ("sign", "replay"):
         if name in listed:
             sys.exit(f"`kizari {name}` is listed in the open package")
     run([k, "import", "not-a-source", "x.json"], cwd=work, ok=False)

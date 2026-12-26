@@ -1,5 +1,11 @@
 # Changelog: kizari (Python)
 
+## 0.7.0 (2026-12-26)
+
+- `kizari sync langfuse` reads one Langfuse project (Langfuse Cloud, or self-hosted version 4 or later) from your side and sends its finished traces as runs to your Kizari organisation. The Langfuse key goes to your Langfuse only. Each trace is one run, so repeating a sync adds nothing twice, and an upload that broke off is completed as it was begun. `--dry-run` shows what would be sent, `--since` looks further back than one day, and `--retry-failed` tries failed traces again.
+- `kizari review FOLDER` is part of the open package. It checks a signed report with its PDF and evidence and signs a second review of it into `review.json`, offline, with the reviewer's own key. Before, it needed a package that is not public, so an outside reviewer could not run it.
+- `kizari verify-report` reports `bad_attestation` for an attestation field of the wrong kind instead of stopping with a traceback.
+
 ## 0.6.0 (2026-12-25)
 
 - Second review of reports: a report may name its audience (`internal`, `customer`, `insurer`, `dispute`), signed in the content and the attestation. One issued for an insurer or a dispute fails `kizari verify-report` unless `--review review.json` approves it (`kizari-report-review/0.1`), signed by another person with another key over that exact report. `--reviewer-key` gives the reviewer keys to trust and is needed for these reports. `kizari.report.sign_review` and `check_review` make and check one. A report that names an audience is format 0.2 with its own signing context, so earlier releases refuse it instead of verifying it without its review. Format 0.1 reports name no audience and are checked as before.

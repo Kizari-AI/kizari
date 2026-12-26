@@ -20,8 +20,18 @@ kizari verify-report report.json --pdf report.pdf --bundle case.zip --key ed2551
 
 A report for an insurer or a dispute fails without a review. It also fails if the review was signed with the investigator's key or name, is about another version, was changed, or returned the report. A review shows that the holder of the reviewer key signed those answers. It cannot show that they are right, or that two differently spelled names are two people: check who the keys belong to. Give the reviewer key as well: a key known only from the review itself does not count. Reports issued before this rule are format 0.1, name no audience and are checked as before. A report that names an audience is format 0.2, which releases up to 0.5.0 refuse with `unsupported_version`: use `kizari` 0.6.0 or later to check it.
 
+## Signing a second review
+
+The reviewer signs on their own machine with their own key, made once with `kizari keygen reviewer.key`. Put `report.json`, `report.pdf` and `case.zip` in one folder and read the report against the evidence first. `kizari review --help` lists the checks:
+
+```
+kizari review . --key reviewer.key --reviewer "Full Name" --investigator-key ed25519:<investigator key> --conflicts none --decision approve --confirm evidence_verifies --confirm findings_follow --confirm alternatives_considered --confirm limits_stated --confirm no_legal_conclusions --confirm conflicts_disclosed
+```
+
+It checks the report, its PDF and the evidence, refuses the investigator's own key or name, and writes `review.json`. An approval needs evidence that verifies and every check confirmed. `--decision return --notes-file reasons.txt` returns the report instead. Nothing is sent anywhere. The command needs `kizari` 0.7.0 or later.
+
 ## Who writes reports
 
-Report drafting and signing are part of the Kizari service, not the open package. What is open is everything a recipient needs to check a report without trusting Kizari: `kizari verify-report` and `kizari verify`.
+Report drafting and signing are part of the Kizari service, not the open package. What is open is everything a recipient needs to check a report without trusting Kizari, `kizari verify-report` and `kizari verify`, and `kizari review`, so that a second reviewer needs nothing from us but the files.
 
 A technical finding says what the records show. It does not decide legal liability.

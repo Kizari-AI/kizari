@@ -1,5 +1,9 @@
 # Changelog: @kizari/recorder (TypeScript)
 
+## 0.7.0 (2026-12-26)
+
+- No changes to the recorder. The version moves with the Python package, which adds `kizari sync langfuse` and `kizari review` in 0.7.0.
+
 ## 0.6.0 (2026-12-25)
 
 - No changes to the recorder. The version moves with the Python package, which adds second reviews of reports and signature checks on monthly policy records in 0.6.0.

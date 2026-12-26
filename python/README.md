@@ -321,6 +321,16 @@ kizari verify-report report.json --pdf report.pdf --bundle case.zip --key ed2551
 
 A report for an insurer or a dispute fails without a review. It also fails if the review was signed with the investigator's key or name, is about another version, was changed, or returned the report. A review shows that the holder of the reviewer key signed those answers. It cannot show that they are right, or that two differently spelled names are two people: check who the keys belong to. Give the reviewer key as well: a key known only from the review itself does not count. Reports issued before this rule are format 0.1, name no audience and are checked as before. A report that names an audience is format 0.2, which releases up to 0.5.0 refuse with `unsupported_version`: use `kizari` 0.6.0 or later to check it.
 
+### Signing a second review
+
+The reviewer signs on their own machine with their own key, made once with `kizari keygen reviewer.key`. Put `report.json`, `report.pdf` and `case.zip` in one folder and read the report against the evidence first. `kizari review --help` lists the checks:
+
+```
+kizari review . --key reviewer.key --reviewer "Full Name" --investigator-key ed25519:<investigator key> --conflicts none --decision approve --confirm evidence_verifies --confirm findings_follow --confirm alternatives_considered --confirm limits_stated --confirm no_legal_conclusions --confirm conflicts_disclosed
+```
+
+It checks the report, its PDF and the evidence, refuses the investigator's own key or name, and writes `review.json`. An approval needs evidence that verifies and every check confirmed. `--decision return --notes-file reasons.txt` returns the report instead. Nothing is sent anywhere. The command needs `kizari` 0.7.0 or later.
+
 ## Sending runs to hosted Kizari (free plan)
 
 Recording to files and verifying never need an account. With a free account at https://app.kizari.us, a run you recorded becomes a timeline your team can open, filter and review in the Kizari Workbench. From the directory of the quick start:
@@ -407,6 +417,7 @@ kizari verify case.zip --key ed25519:...            # an evidence bundle
 kizari verify runs/<run_id> --key ed25519:...       # a run directory with events.jsonl and blobs/
 kizari verify runs/<run_id> --allow-unsigned        # imported runs
 kizari import otel export.json --out runs/imported  # also: langsmith, langfuse
+kizari sync langfuse --dry-run                     # read a Langfuse project from your side
 kizari bundle runs/<run_id> --key ed25519:... --out case.zip   # anchors at export; --no-anchor stays offline
 kizari verify-report report.json --pdf report.pdf --bundle case.zip --key ed25519:...
 kizari reconcile cases/*.json --out findings/      # claims vs independent exports

@@ -12,6 +12,7 @@ The `kizari` command ships with the Python package: `pip install kizari`. Every 
 | `kizari bundle RUNS... --out FILE` | Pack run directories into one evidence bundle | timestamp authorities, unless `--no-anchor` |
 | `kizari anchor RUNS...` | Timestamp runs with public RFC 3161 authorities | timestamp authorities |
 | `kizari verify-report REPORT` | Verify a signed report, its PDF and its evidence bundle | none |
+| `kizari review FOLDER` | Check a signed report with its evidence and sign a second review of it into `review.json` | none |
 | `kizari import SOURCE FILE` | Turn an OpenTelemetry, LangSmith or Langfuse export into runs | none |
 | `kizari authority SPEC RUNS...` | Check each recorded action against the grant that allowed it | none |
 | `kizari grant verify HISTORIES...` | Check grant histories: the chain of versions and issuer signatures | none |
@@ -33,12 +34,13 @@ The `kizari` command ships with the Python package: `pip install kizari`. Every 
 | `kizari customers key ID...` | Print the key an end customer id is recorded under with `KIZARI_CUSTOMER_SALT` | none |
 | `kizari customers verify RECORD` | Check the activity record of an end customer, and its runs against an evidence bundle | none |
 | `kizari customers sync FILE` | Send your list of end customers (names, references, segments) from a CSV file | hosted Kizari, with an ingest key |
+| `kizari sync langfuse` | Send finished traces of a Langfuse Cloud or self-hosted v4 project as runs | your Langfuse, and hosted Kizari |
 | `kizari login` | Sign in or sign up in the browser, and save a send only API key | hosted Kizari |
 | `kizari whoami` | Show which organisation and key are in use | hosted Kizari |
 | `kizari push RUNS...` | Upload recorded run directories | hosted Kizari |
 | `kizari logout` | Forget the saved API key | none |
 
-`kizari replay`, `kizari sign` and `kizari review` belong to the hosted service. In the open package they only print a message saying so.
+`kizari replay` and `kizari sign` belong to the hosted service. In the open package they only print a message saying so.
 
 ## verify
 
@@ -89,6 +91,14 @@ kizari verify-report report.json --pdf report.pdf --bundle case.zip --key ed2551
 ```
 
 Flags: `--pdf FILE`, `--bundle FILE`, `--key KEY`, `--bundle-key KEY`, `--review FILE`, `--reviewer-key KEY`, `--anchor FILE`, `--tsa-roots FILE`, `--json`. `--review` is needed for reports issued for an insurer or a dispute. See [Investigation reports](../guides/reports.md).
+
+## review
+
+```bash
+kizari review . --key ~/.kizari/reviewer.key --reviewer "Full Name" --investigator-key ed25519:<investigator key> --conflicts none --decision approve --confirm <check>
+```
+
+The folder holds `report.json`, `report.pdf` and `case.zip`. Flags: `--key FILE`, `--reviewer NAME`, `--investigator-key KEY`, `--bundle FILE`, `--bundle-key KEY`, `--decision approve|return`, `--confirm CHECK`, `--conflicts TEXT`, `--notes-file FILE`, `--reviewed-at TIME`, `--out FOLDER`. An approval needs every check confirmed; `kizari review --help` lists them. Needs `kizari` 0.7.0 or later. See [Investigation reports](../guides/reports.md).
 
 ## import
 
@@ -180,6 +190,16 @@ kizari customers sync customers.csv [--hash] [--dry-run] [--json]
 - `--dry-run` shows what would be added and changed, and changes nothing.
 - An empty cell leaves a field as it is. A row never changes the kind or account that runs recorded; the output says when one was kept.
 - Exits 2 if the file cannot be read, 1 if the server refused a batch or a row (for example over the plan's limit), 0 otherwise.
+
+```bash
+kizari sync langfuse [--host URL] [--project ID] [--since 7d] [--dry-run] [--retry-failed] [--state DIR] [--allow-http] [--json]
+```
+
+- Sends finished traces of one Langfuse project to your organisation as unsigned imported runs, inputs and outputs included. See [Sync from Langfuse](../guides/importers.md#sync-from-langfuse).
+- Reads `LANGFUSE_SECRET_KEY`, and `LANGFUSE_PUBLIC_KEY` or `LANGFUSE_PROJECT_ID`. The address is `--host`, `LANGFUSE_BASE_URL` or `LANGFUSE_HOST`. It must use https unless it is this machine or you add `--allow-http`.
+- `--dry-run` reads Langfuse and counts what would be sent. It sends nothing.
+- `--retry-failed` also tries the traces again that were set aside as failed.
+- Exits 2 if a setting is missing, 1 if the sync stopped or a trace was refused or not confirmed, 0 otherwise, also when another sync of the project is still running.
 
 ```sh
 kizari customers verify activity.json [--bundle evidence.zip ...] [--exporter-key KEY ...] [--key KEY ...] [--json]
