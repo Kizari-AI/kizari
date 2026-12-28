@@ -35,7 +35,7 @@ An organisation holds your runs, cases, keys and members. One person can belong 
 
 ## Plans
 
-The Free plan includes 5,000 runs a month with 7 days of retention. A run that a policy check flagged is not kept longer on the Free plan; paid plans keep flagged runs until they are released. On the Free plan flags and record health notices show in the Workbench only; email alerts start with the Starter plan.
+The Free plan includes 5,000 runs a month with 30 days of retention. A run that a policy check flagged is not kept longer on the Free plan; paid plans keep flagged runs until they are released. On the Free plan flags and record health notices show in the Workbench only; email alerts start with the Starter plan.
 
 | | Free | Starter | Growth | Enterprise |
 | --- | --- | --- | --- | --- |
