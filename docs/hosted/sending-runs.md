@@ -1,14 +1,15 @@
 # Sending runs to hosted Kizari
 
-There are three ways to get runs into your organisation. They all use the same API key and the same ingest address, `https://api.kizari.us`.
+There are four ways to get runs into your organisation. They use the same kind of API key and the same ingest address, `https://api.kizari.us`.
 
 | Way | When |
 | --- | --- |
 | `kizari login` then `kizari push runs/<run_id>` | Trying it out, or uploading runs recorded to files |
 | `HttpSink` with a saved login (Python) | A developer machine |
 | `HttpSink` with `KIZARI_API_KEY` and `KIZARI_INGEST_URL` | Servers, containers and CI. Python and TypeScript |
+| [The Vercel connection](vercel.md) | Agents deployed on Vercel. TypeScript, no key to copy or store |
 
-Before the first signed run arrives, the agent's public signing key must be registered to the organisation. Hosted Kizari rejects signed events from keys it does not know.
+Before the first signed run arrives, the agent's public signing key must be registered to the organisation. Hosted Kizari rejects signed events from keys it does not know. With the Vercel connection the recorder registers its own key.
 
 ## From a terminal: login and push
 

@@ -1,5 +1,9 @@
 # Changelog: @kizari/recorder (TypeScript)
 
+## 0.8.0 (2026-12-29)
+
+- `@kizari/recorder/vercel`: `vercelRecorder({ agentId, token })` for agents deployed on Vercel. Each running copy makes its own signing key in memory and registers the public half with Kizari, using the token in which Vercel names the project and deployment. It needs a project connected through Kizari's Vercel integration.
+
 ## 0.7.0 (2026-12-26)
 
 - No changes to the recorder. The version moves with the Python package, which adds `kizari sync langfuse` and `kizari review` in 0.7.0.

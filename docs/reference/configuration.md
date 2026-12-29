@@ -48,8 +48,8 @@ These pages describe the package versions below. [PyPI](https://pypi.org/project
 
 | Thing | Version |
 | --- | --- |
-| `kizari` (PyPI) | 0.7.0, Python 3.10 to 3.13 |
-| `@kizari/recorder` (npm) | 0.7.0, Node 20 or later |
+| `kizari` (PyPI) | 0.8.0, Python 3.10 to 3.13 |
+| `@kizari/recorder` (npm) | 0.8.0, Node 20 or later |
 | Event schema | 0.1 |
 | Evidence bundle | 0.1, and 0.2 when findings or exhibits are sealed |
 | Anchor | `kizari-anchor/0.1` |
@@ -75,6 +75,7 @@ What needs which release of `kizari`:
 | 0.5.0 | Policies for end customers and segments, `kizari policy check --customer`, `kizari customers verify`, `kizari groups push` |
 | 0.6.0 | Reports that name their audience (report format 0.2), `kizari verify-report --review`, `kizari policy month --signer-key` |
 | 0.7.0 | `kizari review`, `kizari sync langfuse` |
+| 0.8.0 | `@kizari/recorder/vercel` (TypeScript) |
 
 In TypeScript, end customer labels and `environment`, `instance` and `groups` need `@kizari/recorder` 0.3.0 or later.
 

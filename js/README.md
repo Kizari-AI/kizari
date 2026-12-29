@@ -71,12 +71,53 @@ markers as the Python recorder. `run.start` is not redacted.
 ## Sending runs to hosted Kizari (free plan)
 
 Recording to files and verifying never need an account, and this package
-never contacts Kizari unless you configure `HttpSink`. With a free account
+never contacts Kizari unless you configure `HttpSink` or `vercelRecorder`
+(below). With a free account
 at https://app.kizari.us, a recorded run becomes a timeline your team can
 open and review in the Kizari Workbench. Sign up, create an organisation,
 make an API key under Settings, API keys, and register the agent's public
 signing key under Settings, Signing keys. `HttpSink` then sends runs to the
 ingest address `https://api.kizari.us` with that key.
+
+### Agents deployed on Vercel
+
+A Vercel function has no place to keep a signing key, so
+`@kizari/recorder/vercel` needs none. Connect the project under Settings,
+Integrations in the Kizari Workbench; that sets `KIZARI_INGEST_URL` and
+`KIZARI_API_KEY` on it. Then, with `npm install @kizari/recorder @vercel/oidc`:
+
+```ts
+import { getVercelOidcToken } from "@vercel/oidc";
+import { vercelRecorder } from "@kizari/recorder/vercel";
+
+export const recorder = vercelRecorder({
+  agentId: "support-agent",
+  token: (audience) => getVercelOidcToken({ audience }),
+});
+
+export async function POST(req: Request) {
+  return recorder.run({ trigger: "chat" }, async (run) => {
+    // your agent
+    return Response.json({ ok: true });
+  });
+}
+```
+
+Each running copy of the deployment makes an Ed25519 key in memory. Before its
+first write it registers the public half with Kizari, using a token in which
+Vercel names the project, deployment and environment. The private half is never
+stored or sent. The signature shows that the events were signed with that
+registered key and not changed since. The registration shows that whoever made
+it held the project's API key and a token Vercel issued for the project. It is
+not hardware or remote attestation: it does not prove where or by which code an
+event was signed, and copied credentials could register another key. The key is
+in the agent's own process, so code in that process can use it. `kizari keyd`
+beside the agent keeps the key out of that process, though code that can reach
+it can still ask it to sign.
+
+On a developer's machine without either variable nothing is recorded, and one
+warning says so. The function must run on the Node.js runtime, with Vercel's
+OIDC tokens on for the project.
 
 ## Recording agent frameworks
 

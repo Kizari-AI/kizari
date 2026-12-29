@@ -1,5 +1,9 @@
 # Changelog: kizari (Python)
 
+## 0.8.0 (2026-12-29)
+
+- No changes to the Python package. The version moves with the TypeScript recorder, which adds `@kizari/recorder/vercel` in 0.8.0.
+
 ## 0.7.0 (2026-12-26)
 
 - `kizari sync langfuse` reads one Langfuse project (Langfuse Cloud, or self-hosted version 4 or later) from your side and sends its finished traces as runs to your Kizari organisation. The Langfuse key goes to your Langfuse only. Each trace is one run, so repeating a sync adds nothing twice, and an upload that broke off is completed as it was begun. `--dry-run` shows what would be sent, `--since` looks further back than one day, and `--retry-failed` tries failed traces again.

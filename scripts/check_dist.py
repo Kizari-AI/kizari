@@ -124,6 +124,7 @@ def inspect(dist: Path) -> None:
     for n in ["package/dist/index.js", "package/dist/index.d.ts", "package/dist/integrations/mcp.js",
               "package/dist/integrations/openai-agents.js", "package/dist/integrations/claude-agent-sdk.js",
               "package/dist/integrations/ai-sdk.js", "package/dist/integrations/langgraph.js",
+              "package/dist/integrations/vercel.js",
               "package/dist/integrations/otel.js",
               "package/LICENSE", "package/NOTICE",
               "package/README.md", "package/CHANGELOG.md", "package/package.json"]:

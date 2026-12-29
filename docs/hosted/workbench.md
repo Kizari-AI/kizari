@@ -146,7 +146,7 @@ A Kizari investigator works from a draft package that holds the case's evidence 
 | Signing keys | Register and revoke the public keys of your agents |
 | Members | Invite people and set roles |
 | Model providers | Keys used for replays |
-| Integrations | Connect a Langfuse Cloud project so its traces are kept as runs, connect a Claude Enterprise organisation for vendor logs, connect an AWS account to read CloudTrail and Bedrock logs into cases, and add Slack and webhook destinations for alerts (owners and admins connect; every member sees the status) |
+| Integrations | Connect a Langfuse Cloud project so its traces are kept as runs, connect a Claude Enterprise organisation for vendor logs, connect an AWS account to read CloudTrail and Bedrock logs into cases, connect the Vercel projects that run your agents (see [Agents on Vercel](vercel.md)), and add Slack and webhook destinations for alerts (owners and admins connect; every member sees the status) |
 | Plan | This month's usage against your plan |
 | Audit log | Who did what in the organisation, including any payload access |
 

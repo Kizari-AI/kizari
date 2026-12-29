@@ -1,6 +1,6 @@
 {
   "name": "@kizari/recorder",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Kizari recorder for TypeScript: signed, hash-chained flight records of AI agent runs that verify offline",
   "license": "Apache-2.0",
   "author": "National Meridian LLC",
@@ -58,6 +58,10 @@
     "./otel": {
       "types": "./dist/integrations/otel.d.ts",
       "default": "./dist/integrations/otel.js"
+    },
+    "./vercel": {
+      "types": "./dist/integrations/vercel.d.ts",
+      "default": "./dist/integrations/vercel.js"
     }
   },
   "files": [

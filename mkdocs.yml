@@ -75,6 +75,7 @@ nav:
   - Hosted Kizari:
       - Overview and plans: hosted/overview.md
       - Sending runs: hosted/sending-runs.md
+      - Agents on Vercel: hosted/vercel.md
       - Workbench: hosted/workbench.md
       - HTTP API: hosted/http-api.md
   - Reference:
